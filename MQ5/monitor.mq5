@@ -20,6 +20,12 @@ input double InpLot           = 0.01;          // Lot awal (tombol 1)
 input double InpMartingale    = 2.0;           // Pengali Martingale per tombol
 input ulong  InpMagic         = 20261207;      // Magic number order
 input bool   InpFlashTaskbar  = true;          // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
+input double InpAutoCloseProfit = 10000.0;     // Nilai dasar target auto close (tombol N = N x nilai ini)
+input bool   InpAutoCloseOn   = false;         // Auto close aktif saat EA dimulai
+
+bool   g_autoClose = false;
+double g_target    = 0;
+int    g_targetIdx = 0;
 
 #import "user32.dll"
 int  FlashWindow(long hWnd, int bInvert);
@@ -58,6 +64,8 @@ double LotForLevel(int idx) // idx 0..9
 int OnInit()
 {
    g_origBg = (color)ChartGetInteger(0, CHART_COLOR_BACKGROUND);
+   g_autoClose = InpAutoCloseOn;
+   g_target    = InpAutoCloseProfit;
    CreatePanel();
    EventSetMillisecondTimer(500);
    UpdatePanel();
@@ -73,8 +81,8 @@ void OnDeinit(const int reason)
    ChartRedraw();
 }
 
-void OnTick()  { UpdatePanel(); }
-void OnTimer() { UpdatePanel(); HandleAlert(); }
+void OnTick()  { CheckAutoClose(); UpdatePanel(); }
+void OnTimer() { CheckAutoClose(); UpdatePanel(); HandleAlert(); }
 
 //+------------------------------------------------------------------+
 void CreateLabel(string name, int x, int y, string text, color clr = clrWhite, int size = 10)
@@ -113,8 +121,8 @@ void CreatePanel()
    ObjectCreate(0, bg, OBJ_RECTANGLE_LABEL, 0, 0, 0);
    ObjectSetInteger(0, bg, OBJPROP_XDISTANCE, InpX - 5);
    ObjectSetInteger(0, bg, OBJPROP_YDISTANCE, InpY - 5);
-   ObjectSetInteger(0, bg, OBJPROP_XSIZE, 480);
-   ObjectSetInteger(0, bg, OBJPROP_YSIZE, 290);
+   ObjectSetInteger(0, bg, OBJPROP_XSIZE, 590);
+   ObjectSetInteger(0, bg, OBJPROP_YSIZE, 295);
    ObjectSetInteger(0, bg, OBJPROP_BGCOLOR, C'25,25,35');
    ObjectSetInteger(0, bg, OBJPROP_BORDER_TYPE, BORDER_FLAT);
    ObjectSetInteger(0, bg, OBJPROP_COLOR, clrGray);
@@ -127,6 +135,8 @@ void CreatePanel()
       string lt = DoubleToString(LotForLevel(i), 2);
       CreateButton("Buy_"  + IntegerToString(i), bx,      InpY + i * 28, 87, 24, "BUY "  + lt, clrRoyalBlue);
       CreateButton("Sell_" + IntegerToString(i), bx + 93, InpY + i * 28, 87, 24, "SELL " + lt, clrCrimson);
+      string tp = Fmt(InpAutoCloseProfit * (i + 1));
+      CreateButton("TP_" + IntegerToString(i), bx + 186, InpY + i * 28, 104, 24, "TP " + StringSubstr(tp, 0, StringLen(tp) - 3), clrDimGray);
    }
 
    int y = InpY, dy = 20;
@@ -143,17 +153,34 @@ void CreatePanel()
    CreateButton("BtnCloseBuy",  InpX,       y, 137, 24, "CLOSE BUY", clrRoyalBlue);
    CreateButton("BtnCloseSell", InpX + 143, y, 137, 24, "CLOSE SELL", clrCrimson); y += 28;
    CreateButton("BtnSound",     InpX,       y, 137, 24, "", clrSeaGreen);
-   CreateButton("BtnBlink",     InpX + 143, y, 137, 24, "", clrSeaGreen);
+   CreateButton("BtnBlink",     InpX + 143, y, 137, 24, "", clrSeaGreen); y += 28;
+   CreateButton("BtnAutoTP",    InpX,       y, 280, 24, "", clrDimGray);
    UpdateAlertButton();
 }
 
 void UpdateAlertButton()
 {
-   string s = PFX + "BtnSound", b = PFX + "BtnBlink";
+   string s = PFX + "BtnSound", b = PFX + "BtnBlink", a = PFX + "BtnAutoTP";
    ObjectSetString(0, s, OBJPROP_TEXT, g_soundEnabled ? "BUNYI: ON" : "BUNYI: OFF");
    ObjectSetInteger(0, s, OBJPROP_BGCOLOR, g_soundEnabled ? clrSeaGreen : clrDimGray);
    ObjectSetString(0, b, OBJPROP_TEXT, g_blinkEnabled ? "KEDIP: ON" : "KEDIP: OFF");
    ObjectSetInteger(0, b, OBJPROP_BGCOLOR, g_blinkEnabled ? clrSeaGreen : clrDimGray);
+   ObjectSetString(0, a, OBJPROP_TEXT, (g_autoClose ? "AUTO CLOSE: ON  @ " : "AUTO CLOSE: OFF @ ") + Fmt(g_target));
+   for(int i = 0; i < LOT_BTNS; i++)
+      ObjectSetInteger(0, PFX + "TP_" + IntegerToString(i), OBJPROP_BGCOLOR, i == g_targetIdx ? clrDarkOrange : clrDimGray);
+   ObjectSetInteger(0, a, OBJPROP_BGCOLOR, g_autoClose ? clrDarkOrange : clrDimGray);
+}
+
+void CheckAutoClose()
+{
+   if(!g_autoClose) return;
+   double bl, sl, bp, sp; int cnt;
+   CalcPositions(bl, sl, bp, sp, cnt);
+   if(cnt > 0 && (bp + sp) >= g_target)
+   {
+      Print("Auto close: profit ", Fmt(bp + sp), " >= target ", Fmt(g_target));
+      ClosePositions(-1);
+   }
 }
 
 //+------------------------------------------------------------------+
@@ -274,6 +301,17 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(sparam == PFX + "BtnCloseAll") ClosePositions(-1);
    else if(sparam == PFX + "BtnCloseBuy")  ClosePositions(POSITION_TYPE_BUY);
    else if(sparam == PFX + "BtnCloseSell") ClosePositions(POSITION_TYPE_SELL);
+   else if(StringFind(sparam, PFX + "TP_") == 0)
+   {
+      g_targetIdx = (int)StringToInteger(StringSubstr(sparam, StringLen(PFX + "TP_")));
+      g_target    = InpAutoCloseProfit * (g_targetIdx + 1);
+      UpdateAlertButton();
+   }
+   else if(sparam == PFX + "BtnAutoTP")
+   {
+      g_autoClose = !g_autoClose;
+      UpdateAlertButton();
+   }
    else if(sparam == PFX + "BtnSound")
    {
       g_soundEnabled = !g_soundEnabled;
