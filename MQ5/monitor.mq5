@@ -1,4 +1,3 @@
-
 //+------------------------------------------------------------------+
 //|                                            AccountMonitorEA.mq5  |
 //|  Panel saldo/ekuiti/profit, lot & P/L Buy/Sell, tombol close,     |
@@ -20,6 +19,19 @@ input int    InpY             = 25;            // Posisi Y panel
 input double InpLot           = 0.01;          // Lot awal (tombol 1)
 input double InpMartingale    = 2.0;           // Pengali Martingale per tombol
 input ulong  InpMagic         = 20261207;      // Magic number order
+input bool   InpFlashTaskbar  = true;          // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
+
+#import "user32.dll"
+int  FlashWindow(long hWnd, int bInvert);
+long GetAncestor(long hWnd, uint gaFlags);
+#import
+
+void FlashTaskbar(bool on)
+{
+   if(!InpFlashTaskbar || !MQLInfoInteger(MQL_DLLS_ALLOWED)) return;
+   long root = GetAncestor(ChartGetInteger(0, CHART_WINDOW_HANDLE), 2); // GA_ROOT
+   if(root != 0) FlashWindow(root, on ? 1 : 0);
+}
 
 #define LOT_BTNS 10
 
@@ -56,6 +68,7 @@ void OnDeinit(const int reason)
 {
    EventKillTimer();
    ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_origBg);
+   FlashTaskbar(false);
    ObjectsDeleteAll(0, PFX);
    ChartRedraw();
 }
@@ -205,11 +218,13 @@ void HandleAlert()
    {
       g_blinkState = !g_blinkState;
       ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_blinkState ? InpBlinkColor : g_origBg);
+      FlashTaskbar(true);
    }
    else if(g_blinkState)
    {
       g_blinkState = false;
       ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_origBg);
+      FlashTaskbar(false);
    }
 }
 
@@ -241,11 +256,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
       if(!ok) Print("Gagal ", isBuy ? "BUY " : "SELL ", lot, " err=", trade.ResultRetcode(), " ", trade.ResultRetcodeDescription());
    }
 
-   if(sparam == PFX + "BtnCloseAll")
-   {
-      if(MessageBox("Tutup SEMUA posisi?", "Konfirmasi", MB_YESNO | MB_ICONQUESTION) == IDYES)
-         ClosePositions(-1);
-   }
+   if(sparam == PFX + "BtnCloseAll") ClosePositions(-1);
    else if(sparam == PFX + "BtnCloseBuy")  ClosePositions(POSITION_TYPE_BUY);
    else if(sparam == PFX + "BtnCloseSell") ClosePositions(POSITION_TYPE_SELL);
    else if(sparam == PFX + "BtnSound")
@@ -257,7 +268,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    else if(sparam == PFX + "BtnBlink")
    {
       g_blinkEnabled = !g_blinkEnabled;
-      if(!g_blinkEnabled) { g_blinkState = false; ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_origBg); }
+      if(!g_blinkEnabled) { g_blinkState = false; ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_origBg); FlashTaskbar(false); }
       UpdateAlertButton();
    }
 
