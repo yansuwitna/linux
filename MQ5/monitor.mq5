@@ -41,6 +41,7 @@ void FlashTaskbar(bool on)
 
 #define LOT_BTNS  10
 #define HIST_ROWS 10
+#define OPEN_ROWS 10
 
 CTrade trade;
 string PFX = "AMEA_";
@@ -131,8 +132,8 @@ void CreatePanel()
    ObjectCreate(0, bg, OBJ_RECTANGLE_LABEL, 0, 0, 0);
    ObjectSetInteger(0, bg, OBJPROP_XDISTANCE, InpX - 5);
    ObjectSetInteger(0, bg, OBJPROP_YDISTANCE, InpY - 5);
-   ObjectSetInteger(0, bg, OBJPROP_XSIZE, 590);
-   ObjectSetInteger(0, bg, OBJPROP_YSIZE, 538);
+   ObjectSetInteger(0, bg, OBJPROP_XSIZE, 1120);
+   ObjectSetInteger(0, bg, OBJPROP_YSIZE, 495);
    ObjectSetInteger(0, bg, OBJPROP_BGCOLOR, C'25,25,35');
    ObjectSetInteger(0, bg, OBJPROP_BORDER_TYPE, BORDER_FLAT);
    ObjectSetInteger(0, bg, OBJPROP_COLOR, clrGray);
@@ -164,17 +165,27 @@ void CreatePanel()
    CreateButton("BtnCloseSell", InpX + 143, y, 137, 24, "CLOSE SELL", clrCrimson); y += 28;
    CreateButton("BtnSound",     InpX,       y, 137, 24, "", clrSeaGreen);
    CreateButton("BtnBlink",     InpX + 143, y, 137, 24, "", clrSeaGreen); y += 28;
-   CreateButton("BtnAutoTP",    InpX,       y, 280, 24, "", clrDimGray);
+   CreateButton("BtnAutoTP",    InpX,       y, 280, 24, "", clrDimGray); y += 28;
+   CreateButton("BtnCloseProfit", InpX,     y, 280, 24, "CLOSE PROFIT", clrForestGreen);
    UpdateAlertButton();
 
-   // Bagian 10 transaksi terakhir
-   int hy = InpY + 294;
-   CreateLabel("HistTitle", InpX, hy, "== 10 TRANSAKSI TERAKHIR ==", clrGold, 10); hy += 22;
-   CreateLabel("HistHdr",   InpX, hy, "No Waktu       Simbol      Tipe    Lot            P/L", clrSilver, 9); hy += 18;
+   // Bagian kanan: transaksi yang sedang berjalan & 10 transaksi terakhir
+   int rx = InpX + 595;
+   int oy = InpY;
+   CreateLabel("OpenTitle", rx, oy, "== TRANSAKSI BERJALAN ==", clrGold, 10); oy += 22;
+   CreateLabel("OpenHdr",   rx, oy, "No Waktu       Simbol      Tipe    Lot            P/L", clrSilver, 9); oy += 18;
+   for(int i = 0; i < OPEN_ROWS; i++)
+      CreateLabel("Open_" + IntegerToString(i), rx, oy + i * 17, "-", clrDimGray, 9);
+   oy += OPEN_ROWS * 17 + 5;
+   CreateLabel("OpenTotal", rx, oy, "", clrSilver, 9);
+
+   int hy = InpY + 250;
+   CreateLabel("HistTitle", rx, hy, "== 10 TRANSAKSI TERAKHIR ==", clrGold, 10); hy += 22;
+   CreateLabel("HistHdr",   rx, hy, "No Waktu       Simbol      Tipe    Lot            P/L", clrSilver, 9); hy += 18;
    for(int i = 0; i < HIST_ROWS; i++)
-      CreateLabel("Hist_" + IntegerToString(i), InpX, hy + i * 17, "-", clrDimGray, 9);
+      CreateLabel("Hist_" + IntegerToString(i), rx, hy + i * 17, "-", clrDimGray, 9);
    hy += HIST_ROWS * 17 + 5;
-   CreateLabel("HistTotal", InpX, hy, "", clrSilver, 9);
+   CreateLabel("HistTotal", rx, hy, "", clrSilver, 9);
 }
 
 void UpdateAlertButton()
@@ -323,6 +334,52 @@ void UpdateHistory()
            found > 0 ? PLColor(sumPL) : clrSilver);
 }
 
+void UpdateOpenPositions()
+{
+   int shown = 0, totalOpen = 0;
+   double sumPL = 0, sumVol = 0;
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(PositionGetTicket(i) == 0 || !PosMatch()) continue;
+
+      string   sym = PositionGetString(POSITION_SYMBOL);
+      long     tp  = PositionGetInteger(POSITION_TYPE);
+      double   vol = PositionGetDouble(POSITION_VOLUME);
+      double   pl  = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+      datetime dt  = (datetime)PositionGetInteger(POSITION_TIME);
+
+      sumPL += pl;
+      sumVol += vol;
+      totalOpen++;
+
+      if(shown < OPEN_ROWS)
+      {
+         string dir = (tp == POSITION_TYPE_BUY) ? "BUY " : "SELL";
+         string ts  = TimeToString(dt, TIME_DATE | TIME_MINUTES);
+         string tm  = StringSubstr(ts, 8, 2) + "/" + StringSubstr(ts, 5, 2) + " " + StringSubstr(ts, 11, 5);
+         string pls = (pl > 0 ? "+" : "") + Fmt(pl);
+         string row = PadL(IntegerToString(shown + 1), 2) + " "
+                    + tm + " "
+                    + PadR(sym, 11) + " "
+                    + dir + " "
+                    + PadL(DoubleToString(vol, 2), 6) + " "
+                    + PadL(pls, 14);
+         SetText("Open_" + IntegerToString(shown), row, PLColor(pl));
+         shown++;
+      }
+   }
+
+   for(int i = shown; i < OPEN_ROWS; i++)
+      SetText("Open_" + IntegerToString(i), (i == 0 && totalOpen == 0) ? "Tidak ada transaksi berjalan" : "-", clrDimGray);
+
+   string sumStr = (sumPL > 0 ? "+" : "") + Fmt(sumPL);
+   SetText("OpenTotal",
+           "Total (" + IntegerToString(totalOpen) + " pos) : " + sumStr
+           + "  |  Lot: " + DoubleToString(sumVol, 2),
+           totalOpen > 0 ? PLColor(sumPL) : clrSilver);
+}
+
 void UpdatePanel()
 {
    double bl, sl, bp, sp; int cnt;
@@ -337,6 +394,7 @@ void UpdatePanel()
    SetText("BuyPL",   "P/L Buy   : " + Fmt(bp), PLColor(bp));
    SetText("SellLot", "Lot Sell  : " + Fmt(sl));
    SetText("SellPL",  "P/L Sell  : " + Fmt(sp), PLColor(sp));
+   UpdateOpenPositions();
    ChartRedraw();
 }
 
@@ -380,6 +438,19 @@ void ClosePositions(int type) // -1 semua, POSITION_TYPE_BUY / SELL
    }
 }
 
+void CloseProfitPositions()
+{
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || !PosMatch()) continue;
+      double pl = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+      if(pl <= 0) continue;
+      if(!trade.PositionClose(ticket))
+         Print("Gagal close profit #", ticket, " err=", trade.ResultRetcode(), " ", trade.ResultRetcodeDescription());
+   }
+}
+
 void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
 {
    if(id != CHARTEVENT_OBJECT_CLICK) return;
@@ -398,6 +469,7 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    if(sparam == PFX + "BtnCloseAll") ClosePositions(-1);
    else if(sparam == PFX + "BtnCloseBuy")  ClosePositions(POSITION_TYPE_BUY);
    else if(sparam == PFX + "BtnCloseSell") ClosePositions(POSITION_TYPE_SELL);
+   else if(sparam == PFX + "BtnCloseProfit") CloseProfitPositions();
    else if(StringFind(sparam, PFX + "TP_") == 0)
    {
       g_targetIdx = (int)StringToInteger(StringSubstr(sparam, StringLen(PFX + "TP_")));
