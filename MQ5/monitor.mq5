@@ -184,6 +184,21 @@ void SetText(string name, string text, color clr = clrNONE)
 
 color PLColor(double v) { return v > 0 ? clrLime : (v < 0 ? clrRed : clrWhite); }
 
+string Fmt(double v) // 1234567.891 -> 1,234,567.89
+{
+   string s   = DoubleToString(MathAbs(v), 2);
+   int    dot = StringFind(s, ".");
+   string ip  = StringSubstr(s, 0, dot), dp = StringSubstr(s, dot);
+   string out = "";
+   int n = StringLen(ip);
+   for(int i = 0; i < n; i++)
+   {
+      if(i > 0 && (n - i) % 3 == 0) out += ",";
+      out += StringSubstr(ip, i, 1);
+   }
+   return (v < 0 ? "-" : "") + out + dp;
+}
+
 void UpdatePanel()
 {
    double bl, sl, bp, sp; int cnt;
@@ -191,13 +206,13 @@ void UpdatePanel()
    string cur = AccountInfoString(ACCOUNT_CURRENCY);
    double total = bp + sp;
 
-   SetText("Balance", StringFormat("Saldo     : %.2f %s", AccountInfoDouble(ACCOUNT_BALANCE), cur));
-   SetText("Equity",  StringFormat("Ekuiti    : %.2f %s", AccountInfoDouble(ACCOUNT_EQUITY), cur));
-   SetText("Profit",  StringFormat("Total P/L : %.2f (%d posisi)", total, cnt), PLColor(total));
-   SetText("BuyLot",  StringFormat("Lot Buy   : %.2f", bl));
-   SetText("BuyPL",   StringFormat("P/L Buy   : %.2f", bp), PLColor(bp));
-   SetText("SellLot", StringFormat("Lot Sell  : %.2f", sl));
-   SetText("SellPL",  StringFormat("P/L Sell  : %.2f", sp), PLColor(sp));
+   SetText("Balance", "Saldo     : " + Fmt(AccountInfoDouble(ACCOUNT_BALANCE)) + " " + cur);
+   SetText("Equity",  "Ekuiti    : " + Fmt(AccountInfoDouble(ACCOUNT_EQUITY)) + " " + cur);
+   SetText("Profit",  "Total P/L : " + Fmt(total) + " (" + IntegerToString(cnt) + " posisi)", PLColor(total));
+   SetText("BuyLot",  "Lot Buy   : " + Fmt(bl));
+   SetText("BuyPL",   "P/L Buy   : " + Fmt(bp), PLColor(bp));
+   SetText("SellLot", "Lot Sell  : " + Fmt(sl));
+   SetText("SellPL",  "P/L Sell  : " + Fmt(sp), PLColor(sp));
    ChartRedraw();
 }
 
