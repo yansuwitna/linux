@@ -1,1 +1,267 @@
 
+//+------------------------------------------------------------------+
+//|                                            AccountMonitorEA.mq5  |
+//|  Panel saldo/ekuiti/profit, lot & P/L Buy/Sell, tombol close,     |
+//|  notifikasi kedip + bunyi saat total transaksi untung.            |
+//+------------------------------------------------------------------+
+#property copyright "AccountMonitorEA"
+#property version   "1.00"
+#property strict
+
+#include <Trade\Trade.mqh>
+
+input bool   InpAllSymbols    = true;          // Hitung semua simbol (false = simbol chart saja)
+input double InpProfitTarget  = 0.0;           // Notifikasi jika total profit > nilai ini
+input string InpSoundFile     = "alert.wav";   // File suara (folder MT5\Sounds)
+input int    InpSoundInterval = 3;             // Interval bunyi (detik)
+input color  InpBlinkColor    = clrDarkGreen;  // Warna kedip
+input int    InpX             = 10;            // Posisi X panel
+input int    InpY             = 25;            // Posisi Y panel
+input double InpLot           = 0.01;          // Lot awal (tombol 1)
+input double InpMartingale    = 2.0;           // Pengali Martingale per tombol
+input ulong  InpMagic         = 20261207;      // Magic number order
+
+#define LOT_BTNS 10
+
+CTrade trade;
+string PFX = "AMEA_";
+bool   g_soundEnabled = true;
+bool   g_blinkEnabled = true;
+bool   g_blinkState   = false;
+color  g_origBg;
+datetime g_lastSound  = 0;
+
+double LotForLevel(int idx) // idx 0..9
+{
+   double lot  = InpLot * MathPow(InpMartingale, idx);
+   double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
+   double vmin = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
+   double vmax = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
+   if(step > 0) lot = MathRound(lot / step) * step;
+   lot = MathMax(vmin, MathMin(vmax, lot));
+   return NormalizeDouble(lot, 2);
+}
+
+//+------------------------------------------------------------------+
+int OnInit()
+{
+   g_origBg = (color)ChartGetInteger(0, CHART_COLOR_BACKGROUND);
+   CreatePanel();
+   EventSetMillisecondTimer(500);
+   UpdatePanel();
+   return(INIT_SUCCEEDED);
+}
+
+void OnDeinit(const int reason)
+{
+   EventKillTimer();
+   ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_origBg);
+   ObjectsDeleteAll(0, PFX);
+   ChartRedraw();
+}
+
+void OnTick()  { UpdatePanel(); }
+void OnTimer() { UpdatePanel(); HandleAlert(); }
+
+//+------------------------------------------------------------------+
+void CreateLabel(string name, int x, int y, string text, color clr = clrWhite, int size = 10)
+{
+   string n = PFX + name;
+   ObjectCreate(0, n, OBJ_LABEL, 0, 0, 0);
+   ObjectSetInteger(0, n, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+   ObjectSetInteger(0, n, OBJPROP_XDISTANCE, x);
+   ObjectSetInteger(0, n, OBJPROP_YDISTANCE, y);
+   ObjectSetInteger(0, n, OBJPROP_COLOR, clr);
+   ObjectSetInteger(0, n, OBJPROP_FONTSIZE, size);
+   ObjectSetString(0, n, OBJPROP_FONT, "Consolas");
+   ObjectSetString(0, n, OBJPROP_TEXT, text);
+   ObjectSetInteger(0, n, OBJPROP_SELECTABLE, false);
+}
+
+void CreateButton(string name, int x, int y, int w, int h, string text, color bg)
+{
+   string n = PFX + name;
+   ObjectCreate(0, n, OBJ_BUTTON, 0, 0, 0);
+   ObjectSetInteger(0, n, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+   ObjectSetInteger(0, n, OBJPROP_XDISTANCE, x);
+   ObjectSetInteger(0, n, OBJPROP_YDISTANCE, y);
+   ObjectSetInteger(0, n, OBJPROP_XSIZE, w);
+   ObjectSetInteger(0, n, OBJPROP_YSIZE, h);
+   ObjectSetInteger(0, n, OBJPROP_BGCOLOR, bg);
+   ObjectSetInteger(0, n, OBJPROP_COLOR, clrWhite);
+   ObjectSetInteger(0, n, OBJPROP_FONTSIZE, 9);
+   ObjectSetString(0, n, OBJPROP_TEXT, text);
+   ObjectSetInteger(0, n, OBJPROP_STATE, false);
+}
+
+void CreatePanel()
+{
+   string bg = PFX + "BG";
+   ObjectCreate(0, bg, OBJ_RECTANGLE_LABEL, 0, 0, 0);
+   ObjectSetInteger(0, bg, OBJPROP_XDISTANCE, InpX - 5);
+   ObjectSetInteger(0, bg, OBJPROP_YDISTANCE, InpY - 5);
+   ObjectSetInteger(0, bg, OBJPROP_XSIZE, 480);
+   ObjectSetInteger(0, bg, OBJPROP_YSIZE, 290);
+   ObjectSetInteger(0, bg, OBJPROP_BGCOLOR, C'25,25,35');
+   ObjectSetInteger(0, bg, OBJPROP_BORDER_TYPE, BORDER_FLAT);
+   ObjectSetInteger(0, bg, OBJPROP_COLOR, clrGray);
+   ObjectSetInteger(0, bg, OBJPROP_SELECTABLE, false);
+
+   // 10 tombol BUY & 10 tombol SELL (lot martingale)
+   int bx = InpX + 290;
+   for(int i = 0; i < LOT_BTNS; i++)
+   {
+      string lt = DoubleToString(LotForLevel(i), 2);
+      CreateButton("Buy_"  + IntegerToString(i), bx,      InpY + i * 28, 87, 24, "BUY "  + lt, clrRoyalBlue);
+      CreateButton("Sell_" + IntegerToString(i), bx + 93, InpY + i * 28, 87, 24, "SELL " + lt, clrCrimson);
+   }
+
+   int y = InpY, dy = 20;
+   CreateLabel("Title",   InpX, y, "== ACCOUNT MONITOR ==", clrGold, 11); y += dy + 4;
+   CreateLabel("Balance", InpX, y, ""); y += dy;
+   CreateLabel("Equity",  InpX, y, ""); y += dy;
+   CreateLabel("Profit",  InpX, y, ""); y += dy + 4;
+   CreateLabel("BuyLot",  InpX, y, "", clrDodgerBlue); y += dy;
+   CreateLabel("BuyPL",   InpX, y, "", clrDodgerBlue); y += dy;
+   CreateLabel("SellLot", InpX, y, "", clrTomato); y += dy;
+   CreateLabel("SellPL",  InpX, y, "", clrTomato); y += dy + 6;
+
+   CreateButton("BtnCloseAll",  InpX,       y, 280, 24, "CLOSE ALL", clrFireBrick); y += 28;
+   CreateButton("BtnCloseBuy",  InpX,       y, 137, 24, "CLOSE BUY", clrRoyalBlue);
+   CreateButton("BtnCloseSell", InpX + 143, y, 137, 24, "CLOSE SELL", clrCrimson); y += 28;
+   CreateButton("BtnSound",     InpX,       y, 137, 24, "", clrSeaGreen);
+   CreateButton("BtnBlink",     InpX + 143, y, 137, 24, "", clrSeaGreen);
+   UpdateAlertButton();
+}
+
+void UpdateAlertButton()
+{
+   string s = PFX + "BtnSound", b = PFX + "BtnBlink";
+   ObjectSetString(0, s, OBJPROP_TEXT, g_soundEnabled ? "BUNYI: ON" : "BUNYI: OFF");
+   ObjectSetInteger(0, s, OBJPROP_BGCOLOR, g_soundEnabled ? clrSeaGreen : clrDimGray);
+   ObjectSetString(0, b, OBJPROP_TEXT, g_blinkEnabled ? "KEDIP: ON" : "KEDIP: OFF");
+   ObjectSetInteger(0, b, OBJPROP_BGCOLOR, g_blinkEnabled ? clrSeaGreen : clrDimGray);
+}
+
+//+------------------------------------------------------------------+
+bool PosMatch()
+{
+   return InpAllSymbols || PositionGetString(POSITION_SYMBOL) == _Symbol;
+}
+
+void CalcPositions(double &buyLot, double &sellLot, double &buyPL, double &sellPL, int &count)
+{
+   buyLot = sellLot = buyPL = sellPL = 0; count = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(PositionGetTicket(i) == 0 || !PosMatch()) continue;
+      double pl = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
+      double v  = PositionGetDouble(POSITION_VOLUME);
+      if(PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY) { buyLot += v; buyPL += pl; }
+      else                                                      { sellLot += v; sellPL += pl; }
+      count++;
+   }
+}
+
+void SetText(string name, string text, color clr = clrNONE)
+{
+   ObjectSetString(0, PFX + name, OBJPROP_TEXT, text);
+   if(clr != clrNONE) ObjectSetInteger(0, PFX + name, OBJPROP_COLOR, clr);
+}
+
+color PLColor(double v) { return v > 0 ? clrLime : (v < 0 ? clrRed : clrWhite); }
+
+void UpdatePanel()
+{
+   double bl, sl, bp, sp; int cnt;
+   CalcPositions(bl, sl, bp, sp, cnt);
+   string cur = AccountInfoString(ACCOUNT_CURRENCY);
+   double total = bp + sp;
+
+   SetText("Balance", StringFormat("Saldo     : %.2f %s", AccountInfoDouble(ACCOUNT_BALANCE), cur));
+   SetText("Equity",  StringFormat("Ekuiti    : %.2f %s", AccountInfoDouble(ACCOUNT_EQUITY), cur));
+   SetText("Profit",  StringFormat("Total P/L : %.2f (%d posisi)", total, cnt), PLColor(total));
+   SetText("BuyLot",  StringFormat("Lot Buy   : %.2f", bl));
+   SetText("BuyPL",   StringFormat("P/L Buy   : %.2f", bp), PLColor(bp));
+   SetText("SellLot", StringFormat("Lot Sell  : %.2f", sl));
+   SetText("SellPL",  StringFormat("P/L Sell  : %.2f", sp), PLColor(sp));
+   ChartRedraw();
+}
+
+//+------------------------------------------------------------------+
+void HandleAlert()
+{
+   double bl, sl, bp, sp; int cnt;
+   CalcPositions(bl, sl, bp, sp, cnt);
+   bool profitable = (cnt > 0 && (bp + sp) > InpProfitTarget);
+
+   if(profitable && g_soundEnabled && TimeLocal() - g_lastSound >= InpSoundInterval)
+   {
+      PlaySound(InpSoundFile);
+      g_lastSound = TimeLocal();
+   }
+
+   if(profitable && g_blinkEnabled)
+   {
+      g_blinkState = !g_blinkState;
+      ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_blinkState ? InpBlinkColor : g_origBg);
+   }
+   else if(g_blinkState)
+   {
+      g_blinkState = false;
+      ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_origBg);
+   }
+}
+
+//+------------------------------------------------------------------+
+void ClosePositions(int type) // -1 semua, POSITION_TYPE_BUY / SELL
+{
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || !PosMatch()) continue;
+      if(type != -1 && PositionGetInteger(POSITION_TYPE) != type) continue;
+      if(!trade.PositionClose(ticket))
+         Print("Gagal close #", ticket, " err=", trade.ResultRetcode(), " ", trade.ResultRetcodeDescription());
+   }
+}
+
+void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
+{
+   if(id != CHARTEVENT_OBJECT_CLICK) return;
+
+   if(StringFind(sparam, PFX + "Buy_") == 0 || StringFind(sparam, PFX + "Sell_") == 0)
+   {
+      bool isBuy = StringFind(sparam, PFX + "Buy_") == 0;
+      int  idx   = (int)StringToInteger(StringSubstr(sparam, StringLen(PFX + (isBuy ? "Buy_" : "Sell_"))));
+      double lot = LotForLevel(idx);
+      trade.SetExpertMagicNumber(InpMagic);
+      bool ok = isBuy ? trade.Buy(lot, _Symbol, 0, 0, 0, "AMEA L" + IntegerToString(idx + 1))
+                      : trade.Sell(lot, _Symbol, 0, 0, 0, "AMEA L" + IntegerToString(idx + 1));
+      if(!ok) Print("Gagal ", isBuy ? "BUY " : "SELL ", lot, " err=", trade.ResultRetcode(), " ", trade.ResultRetcodeDescription());
+   }
+
+   if(sparam == PFX + "BtnCloseAll")
+   {
+      if(MessageBox("Tutup SEMUA posisi?", "Konfirmasi", MB_YESNO | MB_ICONQUESTION) == IDYES)
+         ClosePositions(-1);
+   }
+   else if(sparam == PFX + "BtnCloseBuy")  ClosePositions(POSITION_TYPE_BUY);
+   else if(sparam == PFX + "BtnCloseSell") ClosePositions(POSITION_TYPE_SELL);
+   else if(sparam == PFX + "BtnSound")
+   {
+      g_soundEnabled = !g_soundEnabled;
+      if(!g_soundEnabled) PlaySound(NULL);
+      UpdateAlertButton();
+   }
+   else if(sparam == PFX + "BtnBlink")
+   {
+      g_blinkEnabled = !g_blinkEnabled;
+      if(!g_blinkEnabled) { g_blinkState = false; ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_origBg); }
+      UpdateAlertButton();
+   }
+
+   ObjectSetInteger(0, sparam, OBJPROP_STATE, false);
+   UpdatePanel();
+}
+//+------------------------------------------------------------------+
