@@ -1,7 +1,7 @@
 //+------------------------------------------------------------------+
 //|                                            AccountMonitorEA.mq5  |
 //|  Panel saldo/ekuiti/profit, lot & P/L Buy/Sell, tombol close,     |
-//|  notifikasi kedip + bunyi saat total transaksi untung.            |
+//|  10 transaksi terakhir, notifikasi kedip + bunyi saat untung.     |
 //+------------------------------------------------------------------+
 #property copyright "AccountMonitorEA"
 #property version   "1.00"
@@ -39,7 +39,8 @@ void FlashTaskbar(bool on)
    if(root != 0) FlashWindow(root, on ? 1 : 0);
 }
 
-#define LOT_BTNS 10
+#define LOT_BTNS  10
+#define HIST_ROWS 10
 
 CTrade trade;
 string PFX = "AMEA_";
@@ -47,7 +48,8 @@ bool   g_soundEnabled = true;
 bool   g_blinkEnabled = true;
 bool   g_blinkState   = false;
 color  g_origBg;
-datetime g_lastSound  = 0;
+datetime g_lastSound      = 0;
+datetime g_lastHistUpdate = 0;
 
 double LotForLevel(int idx) // idx 0..9
 {
@@ -68,6 +70,7 @@ int OnInit()
    g_target    = InpAutoCloseProfit;
    CreatePanel();
    EventSetMillisecondTimer(500);
+   UpdateHistory();
    UpdatePanel();
    return(INIT_SUCCEEDED);
 }
@@ -82,7 +85,14 @@ void OnDeinit(const int reason)
 }
 
 void OnTick()  { CheckAutoClose(); UpdatePanel(); }
-void OnTimer() { CheckAutoClose(); UpdatePanel(); HandleAlert(); }
+void OnTrade() { UpdateHistory(); UpdatePanel(); }
+void OnTimer()
+{
+   CheckAutoClose();
+   if(TimeLocal() - g_lastHistUpdate >= 5) UpdateHistory();
+   UpdatePanel();
+   HandleAlert();
+}
 
 //+------------------------------------------------------------------+
 void CreateLabel(string name, int x, int y, string text, color clr = clrWhite, int size = 10)
@@ -122,7 +132,7 @@ void CreatePanel()
    ObjectSetInteger(0, bg, OBJPROP_XDISTANCE, InpX - 5);
    ObjectSetInteger(0, bg, OBJPROP_YDISTANCE, InpY - 5);
    ObjectSetInteger(0, bg, OBJPROP_XSIZE, 590);
-   ObjectSetInteger(0, bg, OBJPROP_YSIZE, 295);
+   ObjectSetInteger(0, bg, OBJPROP_YSIZE, 538);
    ObjectSetInteger(0, bg, OBJPROP_BGCOLOR, C'25,25,35');
    ObjectSetInteger(0, bg, OBJPROP_BORDER_TYPE, BORDER_FLAT);
    ObjectSetInteger(0, bg, OBJPROP_COLOR, clrGray);
@@ -156,6 +166,15 @@ void CreatePanel()
    CreateButton("BtnBlink",     InpX + 143, y, 137, 24, "", clrSeaGreen); y += 28;
    CreateButton("BtnAutoTP",    InpX,       y, 280, 24, "", clrDimGray);
    UpdateAlertButton();
+
+   // Bagian 10 transaksi terakhir
+   int hy = InpY + 294;
+   CreateLabel("HistTitle", InpX, hy, "== 10 TRANSAKSI TERAKHIR ==", clrGold, 10); hy += 22;
+   CreateLabel("HistHdr",   InpX, hy, "No Waktu       Simbol      Tipe    Lot            P/L", clrSilver, 9); hy += 18;
+   for(int i = 0; i < HIST_ROWS; i++)
+      CreateLabel("Hist_" + IntegerToString(i), InpX, hy + i * 17, "-", clrDimGray, 9);
+   hy += HIST_ROWS * 17 + 5;
+   CreateLabel("HistTotal", InpX, hy, "", clrSilver, 9);
 }
 
 void UpdateAlertButton()
@@ -224,6 +243,84 @@ string Fmt(double v) // 1234567.891 -> 1,234,567.89
       out += StringSubstr(ip, i, 1);
    }
    return (v < 0 ? "-" : "") + out + dp;
+}
+
+string PadR(string s, int len)
+{
+   int n = StringLen(s);
+   if(n > len) return StringSubstr(s, 0, len);
+   for(int i = n; i < len; i++) s += " ";
+   return s;
+}
+
+string PadL(string s, int len)
+{
+   int n = StringLen(s);
+   if(n >= len) return s;
+   string p = "";
+   for(int i = n; i < len; i++) p += " ";
+   return p + s;
+}
+
+void UpdateHistory()
+{
+   g_lastHistUpdate = TimeLocal();
+   datetime toTime = (TimeCurrent() > TimeLocal() ? TimeCurrent() : TimeLocal()) + 86400;
+   if(!HistorySelect(0, toTime)) return;
+
+   int total = HistoryDealsTotal();
+   int found = 0, wins = 0, losses = 0;
+   double sumPL = 0;
+
+   for(int i = total - 1; i >= 0 && found < HIST_ROWS; i--)
+   {
+      ulong ticket = HistoryDealGetTicket(i);
+      if(ticket == 0) continue;
+
+      long entry = HistoryDealGetInteger(ticket, DEAL_ENTRY);
+      if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_INOUT && entry != DEAL_ENTRY_OUT_BY) continue;
+
+      long type = HistoryDealGetInteger(ticket, DEAL_TYPE);
+      if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;
+
+      string sym = HistoryDealGetString(ticket, DEAL_SYMBOL);
+      if(!InpAllSymbols && sym != _Symbol) continue;
+
+      double vol = HistoryDealGetDouble(ticket, DEAL_VOLUME);
+      double pl  = HistoryDealGetDouble(ticket, DEAL_PROFIT)
+                 + HistoryDealGetDouble(ticket, DEAL_SWAP)
+                 + HistoryDealGetDouble(ticket, DEAL_COMMISSION)
+                 + HistoryDealGetDouble(ticket, DEAL_FEE);
+      datetime dt = (datetime)HistoryDealGetInteger(ticket, DEAL_TIME);
+
+      // Deal penutupan berlawanan dengan arah posisi (SELL menutup BUY, BUY menutup SELL)
+      string dir = (type == DEAL_TYPE_SELL) ? "BUY " : "SELL";
+      string ts  = TimeToString(dt, TIME_DATE | TIME_MINUTES);
+      string tm  = StringSubstr(ts, 8, 2) + "/" + StringSubstr(ts, 5, 2) + " " + StringSubstr(ts, 11, 5);
+      string pls = (pl > 0 ? "+" : "") + Fmt(pl);
+      string row = PadL(IntegerToString(found + 1), 2) + " "
+                 + tm + " "
+                 + PadR(sym, 11) + " "
+                 + dir + " "
+                 + PadL(DoubleToString(vol, 2), 6) + " "
+                 + PadL(pls, 14);
+
+      SetText("Hist_" + IntegerToString(found), row, PLColor(pl));
+      sumPL += pl;
+      if(pl > 0) wins++;
+      else if(pl < 0) losses++;
+      found++;
+   }
+
+   for(int i = found; i < HIST_ROWS; i++)
+      SetText("Hist_" + IntegerToString(i), (i == 0 && found == 0) ? "Belum ada riwayat transaksi" : "-", clrDimGray);
+
+   string sumStr = (sumPL > 0 ? "+" : "") + Fmt(sumPL);
+   SetText("HistTotal",
+           "Total (" + IntegerToString(found) + " trx) : " + sumStr
+           + "  |  Win: " + IntegerToString(wins)
+           + "  Loss: " + IntegerToString(losses),
+           found > 0 ? PLColor(sumPL) : clrSilver);
 }
 
 void UpdatePanel()
