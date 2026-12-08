@@ -9,7 +9,10 @@
 
 #include <Trade\Trade.mqh>
 
-input bool   InpAllSymbols    = true;          // Hitung semua simbol (false = simbol chart saja)
+input bool   InpAllSymbols    = false;         // Hitung semua simbol (false = simbol chart saja)
+input bool   InpFilterMagic   = true;          // Filter berdasarkan Magic Number (isolasi per grafik)
+input double InpModal         = 0.0;           // Modal awal akun
+input double InpProfitMultiplier = 1.0;        // Pengali keuntungan (misal 0.01 untuk akun cent)
 input double InpProfitTarget  = 0.0;           // Notifikasi jika total profit > nilai ini
 input string InpSoundFile     = "alert.wav";   // File suara (folder MT5\Sounds)
 input int    InpSoundInterval = 3;             // Interval bunyi (detik)
@@ -203,7 +206,7 @@ void ExportWebState()
          long type = HistoryDealGetInteger(ticket, DEAL_TYPE);
          if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;
          string sym = HistoryDealGetString(ticket, DEAL_SYMBOL);
-         if(!InpAllSymbols && sym != _Symbol) continue;
+         if(!DealMatch(ticket)) continue;
          double vol = HistoryDealGetDouble(ticket, DEAL_VOLUME);
          double pl  = HistoryDealGetDouble(ticket, DEAL_PROFIT) + HistoryDealGetDouble(ticket, DEAL_SWAP)
                     + HistoryDealGetDouble(ticket, DEAL_COMMISSION) + HistoryDealGetDouble(ticket, DEAL_FEE);
@@ -255,6 +258,9 @@ void ExportWebState()
       + "\"currency\":\"" + JsonEsc(cur) + "\","
       + "\"balance\":" + DoubleToString(bal, 2) + ","
       + "\"equity\":" + DoubleToString(eq, 2) + ","
+      + "\"modal\":" + DoubleToString(InpModal, 2) + ","
+      + "\"profit_multiplier\":" + DoubleToString(InpProfitMultiplier, 4) + ","
+      + "\"real_profit\":" + DoubleToString((bal - InpModal) * InpProfitMultiplier, 2) + ","
       + "\"total_pl\":" + DoubleToString(total, 2) + ","
       + "\"pos_count\":" + IntegerToString(cnt) + ","
       + "\"buy_lot\":" + DoubleToString(bl, 2) + ","
@@ -526,9 +532,10 @@ void CreatePanel()
 
    // Teks info akun di bawah semua tombol (2 kolom agar tidak melewati kotak / menutupi tombol)
    int iy = InpY + 288, dy = 20;
-   CreateLabel("Balance", InpX,       iy,          "", clrWhite,      9);
-   CreateLabel("Equity",  InpX,       iy + dy,     "", clrWhite,      9);
-   CreateLabel("Profit",  InpX,       iy + dy * 2, "", clrWhite,      9);
+   CreateLabel("Balance",    InpX,       iy,          "", clrWhite,      9);
+   CreateLabel("Equity",     InpX,       iy + dy,     "", clrWhite,      9);
+   CreateLabel("Profit",     InpX,       iy + dy * 2, "", clrWhite,      9);
+   CreateLabel("RealProfit", InpX,       iy + dy * 3, "", clrWhite,      9);
    CreateLabel("BuyLot",  InpX + 310, iy,          "", clrDodgerBlue, 9);
    CreateLabel("BuyPL",   InpX + 310, iy + dy,     "", clrDodgerBlue, 9);
    CreateLabel("SellLot", InpX + 310, iy + dy * 2, "", clrTomato,     9);
@@ -654,6 +661,7 @@ void CheckAutoTrade()
    {
       if(PositionGetTicket(i) == 0) continue;
       if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if(InpFilterMagic && (ulong)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
       if(PositionGetInteger(POSITION_TYPE) != targetType) return;
       sameCount++;
       double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
@@ -684,7 +692,16 @@ void CheckAutoClose()
 //+------------------------------------------------------------------+
 bool PosMatch()
 {
-   return InpAllSymbols || PositionGetString(POSITION_SYMBOL) == _Symbol;
+   if(!InpAllSymbols && PositionGetString(POSITION_SYMBOL) != _Symbol) return false;
+   if(InpFilterMagic && (ulong)PositionGetInteger(POSITION_MAGIC) != InpMagic) return false;
+   return true;
+}
+
+bool DealMatch(ulong ticket)
+{
+   if(!InpAllSymbols && HistoryDealGetString(ticket, DEAL_SYMBOL) != _Symbol) return false;
+   if(InpFilterMagic && (ulong)HistoryDealGetInteger(ticket, DEAL_MAGIC) != InpMagic) return false;
+   return true;
 }
 
 void CalcPositions(double &buyLot, double &sellLot, double &buyPL, double &sellPL, int &count)
@@ -763,7 +780,7 @@ void UpdateHistory()
       if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;
 
       string sym = HistoryDealGetString(ticket, DEAL_SYMBOL);
-      if(!InpAllSymbols && sym != _Symbol) continue;
+      if(!DealMatch(ticket)) continue;
 
       double vol = HistoryDealGetDouble(ticket, DEAL_VOLUME);
       double pl  = HistoryDealGetDouble(ticket, DEAL_PROFIT)
@@ -907,9 +924,13 @@ void UpdatePanel()
    string cur = AccountInfoString(ACCOUNT_CURRENCY);
    double total = bp + sp;
 
-   SetText("Balance", "Saldo     : " + Fmt(AccountInfoDouble(ACCOUNT_BALANCE)) + " " + cur);
-   SetText("Equity",  "Ekuiti    : " + Fmt(AccountInfoDouble(ACCOUNT_EQUITY)) + " " + cur);
-   SetText("Profit",  "Total P/L : " + Fmt(total) + " (" + IntegerToString(cnt) + " posisi)", PLColor(total));
+   double bal = AccountInfoDouble(ACCOUNT_BALANCE);
+   double realProfit = (bal - InpModal) * InpProfitMultiplier;
+
+   SetText("Balance",    "Saldo     : " + Fmt(bal) + " " + cur);
+   SetText("Equity",     "Ekuiti    : " + Fmt(AccountInfoDouble(ACCOUNT_EQUITY)) + " " + cur);
+   SetText("Profit",     "Total P/L : " + Fmt(total) + " (" + IntegerToString(cnt) + " posisi)", PLColor(total));
+   SetText("RealProfit", "Keuntungan: " + (realProfit > 0 ? "+" : "") + Fmt(realProfit), PLColor(realProfit));
    SetText("BuyLot",  "Lot Buy   : " + Fmt(bl));
    SetText("BuyPL",   "P/L Buy   : " + Fmt(bp), PLColor(bp));
    SetText("SellLot", "Lot Sell  : " + Fmt(sl));
