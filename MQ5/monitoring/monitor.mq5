@@ -30,8 +30,10 @@ input double InpWPROversold   = -80.0;         // Level Oversold WPR (BUY)
 input ENUM_TIMEFRAMES InpWebTF1 = PERIOD_M1;   // Timeframe Grafik Web 1
 input ENUM_TIMEFRAMES InpWebTF2 = PERIOD_M5;   // Timeframe Grafik Web 2
 input ENUM_TIMEFRAMES InpWebTF3 = PERIOD_M15;  // Timeframe Grafik Web 3
+input double InpAutoDistance  = 100.0;         // Jarak antar transaksi otomatis (poin)
 
 bool   g_autoClose = false;
+bool   g_autoTrade = false;
 double g_target    = 0;
 int    g_targetIdx = 0;
 int    g_hBB       = INVALID_HANDLE;
@@ -438,12 +440,13 @@ void OnDeinit(const int reason)
    ChartRedraw();
 }
 
-void OnTick()  { CheckAutoClose(); UpdatePanel(); }
+void OnTick()  { CheckAutoClose(); CheckAutoTrade(); UpdatePanel(); }
 void OnTrade() { UpdateHistory(); UpdatePanel(); }
 void OnTimer()
 {
    ProcessWebCommands();
    CheckAutoClose();
+   CheckAutoTrade();
    if(TimeLocal() - g_lastHistUpdate >= 5) UpdateHistory();
    UpdatePanel();
    HandleAlert();
@@ -524,6 +527,7 @@ void CreatePanel()
    CreateButton("BtnBlink",     InpX + 143, y, 137, 24, "", clrSeaGreen); y += 28;
    CreateButton("BtnAutoTP",    InpX,       y, 280, 24, "", clrDimGray); y += 28;
    CreateButton("BtnCloseProfit", InpX,     y, 280, 24, "CLOSE PROFIT", clrForestGreen);
+   CreateButton("BtnAutoTrade",   bx,       y, 290, 24, "", clrDimGray);
    UpdateAlertButton();
 
    // Area analisa Bollinger Bands & Williams %R di bawah tombol
@@ -598,6 +602,52 @@ void UpdateAlertButton()
    for(int i = 0; i < LOT_BTNS; i++)
       ObjectSetInteger(0, PFX + "TP_" + IntegerToString(i), OBJPROP_BGCOLOR, i == g_targetIdx ? clrDarkOrange : clrDimGray);
    ObjectSetInteger(0, a, OBJPROP_BGCOLOR, g_autoClose ? clrDarkOrange : clrDimGray);
+   string at = PFX + "BtnAutoTrade";
+   ObjectSetString(0, at, OBJPROP_TEXT, g_autoTrade ? "AUTO TRADE: ON" : "AUTO TRADE: OFF");
+   ObjectSetInteger(0, at, OBJPROP_BGCOLOR, g_autoTrade ? clrSeaGreen : clrDimGray);
+}
+
+void CheckAutoTrade()
+{
+   if(!g_autoTrade) return;
+   if(g_hBB == INVALID_HANDLE || g_hWPR == INVALID_HANDLE) return;
+
+   double bbUp[1], bbLow[1], wpr[1];
+   if(CopyBuffer(g_hBB,  1, 0, 1, bbUp)  <= 0 ||
+      CopyBuffer(g_hBB,  2, 0, 1, bbLow) <= 0 ||
+      CopyBuffer(g_hWPR, 0, 0, 1, wpr)   <= 0)
+      return;
+
+   double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+
+   int sig = 0;
+   if(bid <= bbLow[0] && wpr[0] <= InpWPROversold)        sig =  1;
+   else if(bid >= bbUp[0] && wpr[0] >= InpWPROverbought)  sig = -1;
+   if(sig == 0) return;
+
+   long targetType = (sig == 1) ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
+   double curPrice = (sig == 1) ? ask : bid;
+   double minDist  = InpAutoDistance * _Point;
+   int sameCount   = 0;
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(PositionGetTicket(i) == 0) continue;
+      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
+      if(PositionGetInteger(POSITION_TYPE) != targetType) continue;
+      sameCount++;
+      double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+      if(minDist > 0 && MathAbs(curPrice - openPrice) < minDist)
+         return;
+   }
+
+   int lvl = MathMin(sameCount, LOT_BTNS - 1);
+   double lot = LotForLevel(lvl);
+   trade.SetExpertMagicNumber(InpMagic);
+   bool ok = (sig == 1) ? trade.Buy(lot, _Symbol, 0, 0, 0, "AMEA AUTO L" + IntegerToString(lvl + 1))
+                        : trade.Sell(lot, _Symbol, 0, 0, 0, "AMEA AUTO L" + IntegerToString(lvl + 1));
+   if(!ok) Print("Auto trade gagal ", (sig == 1 ? "BUY " : "SELL "), lot, " err=", trade.ResultRetcode(), " ", trade.ResultRetcodeDescription());
 }
 
 void CheckAutoClose()
@@ -938,6 +988,11 @@ void OnChartEvent(const int id, const long &lparam, const double &dparam, const 
    else if(sparam == PFX + "BtnAutoTP")
    {
       g_autoClose = !g_autoClose;
+      UpdateAlertButton();
+   }
+   else if(sparam == PFX + "BtnAutoTrade")
+   {
+      g_autoTrade = !g_autoTrade;
       UpdateAlertButton();
    }
    else if(sparam == PFX + "BtnSound")
