@@ -30,7 +30,8 @@ input double InpWPROversold   = -80.0;         // Level Oversold WPR (BUY)
 input ENUM_TIMEFRAMES InpWebTF1 = PERIOD_M1;   // Timeframe Grafik Web 1
 input ENUM_TIMEFRAMES InpWebTF2 = PERIOD_M5;   // Timeframe Grafik Web 2
 input ENUM_TIMEFRAMES InpWebTF3 = PERIOD_M15;  // Timeframe Grafik Web 3
-input double InpAutoDistance  = 100.0;         // Jarak antar transaksi otomatis (poin)
+input double InpAutoDistance   = 100.0;        // Jarak antar transaksi otomatis (poin)
+input bool   InpAutoStrongOnly = false;        // Auto trade hanya saat STRONG (false = ANALISA BUY/SELL)
 
 bool   g_autoClose = false;
 bool   g_autoTrade = false;
@@ -490,15 +491,15 @@ void CreatePanel()
    ObjectCreate(0, bg, OBJ_RECTANGLE_LABEL, 0, 0, 0);
    ObjectSetInteger(0, bg, OBJPROP_XDISTANCE, InpX - 5);
    ObjectSetInteger(0, bg, OBJPROP_YDISTANCE, InpY - 5);
-   ObjectSetInteger(0, bg, OBJPROP_XSIZE, 1120);
-   ObjectSetInteger(0, bg, OBJPROP_YSIZE, 495);
+   ObjectSetInteger(0, bg, OBJPROP_XSIZE, 1220);
+   ObjectSetInteger(0, bg, OBJPROP_YSIZE, 530);
    ObjectSetInteger(0, bg, OBJPROP_BGCOLOR, C'25,25,35');
    ObjectSetInteger(0, bg, OBJPROP_BORDER_TYPE, BORDER_FLAT);
    ObjectSetInteger(0, bg, OBJPROP_COLOR, clrGray);
    ObjectSetInteger(0, bg, OBJPROP_SELECTABLE, false);
 
    // 10 tombol BUY & 10 tombol SELL (lot martingale)
-   int bx = InpX + 290;
+   int bx = InpX + 295;
    for(int i = 0; i < LOT_BTNS; i++)
    {
       string lt = DoubleToString(LotForLevel(i), 2);
@@ -508,65 +509,68 @@ void CreatePanel()
       CreateButton("TP_" + IntegerToString(i), bx + 186, InpY + i * 28, 104, 24, "TP " + StringSubstr(tp, 0, StringLen(tp) - 3), clrDimGray);
    }
 
-   int y = InpY, dy = 20;
-   CreateLabel("Title",   InpX, y, "== ACCOUNT MONITOR ==", clrGold, 11);
+   // Header & tombol kontrol di bagian atas
+   CreateLabel("Title",   InpX, InpY, "== ACCOUNT MONITOR ==", clrGold, 10);
    CreateButton("BtnMinimize", InpX + 245, InpY - 2, 35, 20, "-", clrDimGray);
-   y += dy + 4;
-   CreateLabel("Balance", InpX, y, ""); y += dy;
-   CreateLabel("Equity",  InpX, y, ""); y += dy;
-   CreateLabel("Profit",  InpX, y, ""); y += dy + 4;
-   CreateLabel("BuyLot",  InpX, y, "", clrDodgerBlue); y += dy;
-   CreateLabel("BuyPL",   InpX, y, "", clrDodgerBlue); y += dy;
-   CreateLabel("SellLot", InpX, y, "", clrTomato); y += dy;
-   CreateLabel("SellPL",  InpX, y, "", clrTomato); y += dy + 6;
 
-   CreateButton("BtnCloseAll",  InpX,       y, 280, 24, "CLOSE ALL", clrFireBrick); y += 28;
-   CreateButton("BtnCloseBuy",  InpX,       y, 137, 24, "CLOSE BUY", clrRoyalBlue);
-   CreateButton("BtnCloseSell", InpX + 143, y, 137, 24, "CLOSE SELL", clrCrimson); y += 28;
-   CreateButton("BtnSound",     InpX,       y, 137, 24, "", clrSeaGreen);
-   CreateButton("BtnBlink",     InpX + 143, y, 137, 24, "", clrSeaGreen); y += 28;
-   CreateButton("BtnAutoTP",    InpX,       y, 280, 24, "", clrDimGray); y += 28;
-   CreateButton("BtnCloseProfit", InpX,     y, 280, 24, "CLOSE PROFIT", clrForestGreen);
-   CreateButton("BtnAutoTrade",   bx,       y, 290, 24, "", clrDimGray);
+   int y = InpY + 26;
+   CreateButton("BtnCloseAll",    InpX,       y, 280, 24, "CLOSE ALL", clrFireBrick); y += 28;
+   CreateButton("BtnCloseBuy",    InpX,       y, 137, 24, "CLOSE BUY", clrRoyalBlue);
+   CreateButton("BtnCloseSell",   InpX + 143, y, 137, 24, "CLOSE SELL", clrCrimson); y += 28;
+   CreateButton("BtnSound",       InpX,       y, 137, 24, "", clrSeaGreen);
+   CreateButton("BtnBlink",       InpX + 143, y, 137, 24, "", clrSeaGreen); y += 28;
+   CreateButton("BtnAutoTP",      InpX,       y, 280, 24, "", clrDimGray); y += 28;
+   CreateButton("BtnCloseProfit", InpX,       y, 280, 24, "CLOSE PROFIT", clrForestGreen); y += 28;
+   CreateButton("BtnAutoTrade",   InpX,       y, 280, 24, "", clrDimGray);
    UpdateAlertButton();
 
-   // Area analisa Bollinger Bands & Williams %R di bawah tombol
-   int sy = InpY + 322;
+   // Teks info akun di bawah semua tombol (2 kolom agar tidak melewati kotak / menutupi tombol)
+   int iy = InpY + 288, dy = 20;
+   CreateLabel("Balance", InpX,       iy,          "", clrWhite,      9);
+   CreateLabel("Equity",  InpX,       iy + dy,     "", clrWhite,      9);
+   CreateLabel("Profit",  InpX,       iy + dy * 2, "", clrWhite,      9);
+   CreateLabel("BuyLot",  InpX + 310, iy,          "", clrDodgerBlue, 9);
+   CreateLabel("BuyPL",   InpX + 310, iy + dy,     "", clrDodgerBlue, 9);
+   CreateLabel("SellLot", InpX + 310, iy + dy * 2, "", clrTomato,     9);
+   CreateLabel("SellPL",  InpX + 310, iy + dy * 3, "", clrTomato,     9);
+
+   // Area analisa Bollinger Bands & Williams %R di bawah teks info akun
+   int sy = InpY + 376;
    string sbg = PFX + "SigBox";
    ObjectCreate(0, sbg, OBJ_RECTANGLE_LABEL, 0, 0, 0);
    ObjectSetInteger(0, sbg, OBJPROP_CORNER, CORNER_LEFT_UPPER);
    ObjectSetInteger(0, sbg, OBJPROP_XDISTANCE, InpX);
    ObjectSetInteger(0, sbg, OBJPROP_YDISTANCE, sy);
-   ObjectSetInteger(0, sbg, OBJPROP_XSIZE, 580);
-   ObjectSetInteger(0, sbg, OBJPROP_YSIZE, 160);
+   ObjectSetInteger(0, sbg, OBJPROP_XSIZE, 585);
+   ObjectSetInteger(0, sbg, OBJPROP_YSIZE, 140);
    ObjectSetInteger(0, sbg, OBJPROP_BGCOLOR, C'35,35,48');
    ObjectSetInteger(0, sbg, OBJPROP_BORDER_TYPE, BORDER_FLAT);
    ObjectSetInteger(0, sbg, OBJPROP_COLOR, clrDimGray);
    ObjectSetInteger(0, sbg, OBJPROP_SELECTABLE, false);
 
-   CreateLabel("SigTitle", InpX + 12, sy + 8,  "== ANALISA BOLLINGER BANDS & WILLIAMS %R ==", clrGold, 10);
-   CreateLabel("SigBB",    InpX + 12, sy + 30, "BB  : Menunggu data...", clrSilver, 9);
-   CreateLabel("SigWPR",   InpX + 12, sy + 50, "WPR : Menunggu data...", clrSilver, 9);
-   CreateLabel("SigMain",  InpX + 12, sy + 82, "WAIT / NETRAL", clrSilver, 34);
+   CreateLabel("SigTitle", InpX + 12, sy + 8,  "== ANALISA BOLLINGER BANDS & WILLIAMS %R ==", clrGold, 9);
+   CreateLabel("SigBB",    InpX + 12, sy + 28, "BB  : Menunggu data...", clrSilver, 8);
+   CreateLabel("SigWPR",   InpX + 12, sy + 46, "WPR : Menunggu data...", clrSilver, 8);
+   CreateLabel("SigMain",  InpX + 12, sy + 72, "WAIT / NETRAL", clrSilver, 26);
    ObjectSetString(0, PFX + "SigMain", OBJPROP_FONT, "Arial Black");
 
    // Bagian kanan: transaksi yang sedang berjalan & 10 transaksi terakhir
-   int rx = InpX + 595;
+   int rx = InpX + 605;
    int oy = InpY;
-   CreateLabel("OpenTitle", rx, oy, "== TRANSAKSI BERJALAN ==", clrGold, 10); oy += 22;
-   CreateLabel("OpenHdr",   rx, oy, "No Waktu       Simbol      Tipe    Lot            P/L", clrSilver, 9); oy += 18;
+   CreateLabel("OpenTitle", rx, oy, "== TRANSAKSI BERJALAN ==", clrGold, 9); oy += 22;
+   CreateLabel("OpenHdr",   rx, oy, "No Waktu       Simbol      Tipe    Lot            P/L", clrSilver, 8); oy += 18;
    for(int i = 0; i < OPEN_ROWS; i++)
-      CreateLabel("Open_" + IntegerToString(i), rx, oy + i * 17, "-", clrDimGray, 9);
-   oy += OPEN_ROWS * 17 + 5;
-   CreateLabel("OpenTotal", rx, oy, "", clrSilver, 9);
+      CreateLabel("Open_" + IntegerToString(i), rx, oy + i * 17, "-", clrDimGray, 8);
+   oy += OPEN_ROWS * 17 + 6;
+   CreateLabel("OpenTotal", rx, oy, "", clrSilver, 8);
 
-   int hy = InpY + 250;
-   CreateLabel("HistTitle", rx, hy, "== 10 TRANSAKSI TERAKHIR ==", clrGold, 10); hy += 22;
-   CreateLabel("HistHdr",   rx, hy, "No Waktu       Simbol      Tipe    Lot            P/L", clrSilver, 9); hy += 18;
+   int hy = InpY + 260;
+   CreateLabel("HistTitle", rx, hy, "== 10 TRANSAKSI TERAKHIR ==", clrGold, 9); hy += 22;
+   CreateLabel("HistHdr",   rx, hy, "No Waktu       Simbol      Tipe    Lot            P/L", clrSilver, 8); hy += 18;
    for(int i = 0; i < HIST_ROWS; i++)
-      CreateLabel("Hist_" + IntegerToString(i), rx, hy + i * 17, "-", clrDimGray, 9);
-   hy += HIST_ROWS * 17 + 5;
-   CreateLabel("HistTotal", rx, hy, "", clrSilver, 9);
+      CreateLabel("Hist_" + IntegerToString(i), rx, hy + i * 17, "-", clrDimGray, 8);
+   hy += HIST_ROWS * 17 + 6;
+   CreateLabel("HistTotal", rx, hy, "", clrSilver, 8);
 }
 
 void ApplyMinimize()
@@ -575,8 +579,8 @@ void ApplyMinimize()
    string tit  = PFX + "Title";
    string bmin = PFX + "BtnMinimize";
 
-   ObjectSetInteger(0, bg, OBJPROP_XSIZE, g_minimized ? 290 : 1120);
-   ObjectSetInteger(0, bg, OBJPROP_YSIZE, g_minimized ? 28  : 495);
+   ObjectSetInteger(0, bg, OBJPROP_XSIZE, g_minimized ? 290 : 1220);
+   ObjectSetInteger(0, bg, OBJPROP_YSIZE, g_minimized ? 28  : 530);
    ObjectSetString(0, bmin, OBJPROP_TEXT, g_minimized ? "+" : "-");
    ObjectSetInteger(0, bmin, OBJPROP_BGCOLOR, g_minimized ? clrDarkOrange : clrDimGray);
 
@@ -621,9 +625,24 @@ void CheckAutoTrade()
    double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
 
+   int bbSig = 0, wprSig = 0;
+   if(bid <= bbLow[0])                 bbSig =  1;
+   else if(bid >= bbUp[0])             bbSig = -1;
+
+   if(wpr[0] <= InpWPROversold)        wprSig =  1;
+   else if(wpr[0] >= InpWPROverbought) wprSig = -1;
+
    int sig = 0;
-   if(bid <= bbLow[0] && wpr[0] <= InpWPROversold)        sig =  1;
-   else if(bid >= bbUp[0] && wpr[0] >= InpWPROverbought)  sig = -1;
+   if(InpAutoStrongOnly)
+   {
+      if(bbSig == 1 && wprSig == 1)        sig =  1;
+      else if(bbSig == -1 && wprSig == -1) sig = -1;
+   }
+   else
+   {
+      if((bbSig == 1 || wprSig == 1) && bbSig != -1 && wprSig != -1)      sig =  1;
+      else if((bbSig == -1 || wprSig == -1) && bbSig != 1 && wprSig != 1) sig = -1;
+   }
    if(sig == 0) return;
 
    long targetType = (sig == 1) ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
