@@ -654,7 +654,7 @@ void CheckAutoTrade()
    {
       if(PositionGetTicket(i) == 0) continue;
       if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
-      if(PositionGetInteger(POSITION_TYPE) != targetType) continue;
+      if(PositionGetInteger(POSITION_TYPE) != targetType) return;
       sameCount++;
       double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
       if(minDist > 0 && MathAbs(curPrice - openPrice) < minDist)
