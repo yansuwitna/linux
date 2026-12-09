@@ -21,6 +21,7 @@ input int    InpX             = 10;            // Posisi X panel
 input int    InpY             = 25;            // Posisi Y panel
 input double InpLot           = 0.01;          // Lot awal (tombol 1)
 input double InpMartingale    = 2.0;           // Pengali Martingale per tombol
+input int    InpMaxMartingale = 10;            // Jumlah maksimal Martingale auto trade (seterusnya pakai lot terakhir)
 input ulong  InpMagic         = 20261207;      // Magic number order
 input bool   InpFlashTaskbar  = true;          // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
 input double InpAutoCloseProfit = 10000.0;     // Nilai dasar target auto close (tombol N = N x nilai ini)
@@ -46,16 +47,23 @@ ENUM_TIMEFRAMES g_webTF[3];
 int    g_hBB_Web[3]  = {INVALID_HANDLE, INVALID_HANDLE, INVALID_HANDLE};
 int    g_hWPR_Web[3] = {INVALID_HANDLE, INVALID_HANDLE, INVALID_HANDLE};
 
+// Uncomment baris di bawah jika ingin mengaktifkan kedip taskbar di Windows (tidak didukung di Strategy Tester / Linux)
+// #define USE_DLL_FLASH
+
+#ifdef USE_DLL_FLASH
 #import "user32.dll"
 int  FlashWindow(long hWnd, int bInvert);
 long GetAncestor(long hWnd, uint gaFlags);
 #import
+#endif
 
 void FlashTaskbar(bool on)
 {
+#ifdef USE_DLL_FLASH
    if(!InpFlashTaskbar || !MQLInfoInteger(MQL_DLLS_ALLOWED)) return;
    long root = GetAncestor(ChartGetInteger(0, CHART_WINDOW_HANDLE), 2); // GA_ROOT
    if(root != 0) FlashWindow(root, on ? 1 : 0);
+#endif
 }
 
 #define LOT_BTNS  10
@@ -669,7 +677,8 @@ void CheckAutoTrade()
          return;
    }
 
-   int lvl = MathMin(sameCount, LOT_BTNS - 1);
+   int maxLvl = MathMax(1, InpMaxMartingale) - 1;
+   int lvl = MathMin(sameCount, maxLvl);
    double lot = LotForLevel(lvl);
    trade.SetExpertMagicNumber(InpMagic);
    bool ok = (sig == 1) ? trade.Buy(lot, _Symbol, 0, 0, 0, "AMEA AUTO L" + IntegerToString(lvl + 1))
