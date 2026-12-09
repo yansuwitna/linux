@@ -11,30 +11,32 @@
 
 input bool   InpAllSymbols    = false;         // Hitung semua simbol (false = simbol chart saja)
 input bool   InpFilterMagic   = true;          // Filter berdasarkan Magic Number (isolasi per grafik)
-input double InpModal         = 0.0;           // Modal awal akun
+input double InpModal         = 1000000000.0;  // Modal awal akun
 input double InpProfitMultiplier = 1.0;        // Pengali keuntungan (misal 0.01 untuk akun cent)
 input double InpProfitTarget  = 0.0;           // Notifikasi jika total profit > nilai ini
 input string InpSoundFile     = "alert.wav";   // File suara (folder MT5\Sounds)
 input int    InpSoundInterval = 3;             // Interval bunyi (detik)
 input color  InpBlinkColor    = clrDarkGreen;  // Warna kedip
-input int    InpX             = 10;            // Posisi X panel
+input bool   InpShowPanel     = true;          // Tampilkan Panel Info Grafik
+input int    InpX             = 200;           // Posisi X panel
 input int    InpY             = 25;            // Posisi Y panel
 input double InpLot           = 0.01;          // Lot awal (tombol 1)
 input double InpMartingale    = 2.0;           // Pengali Martingale per tombol
-input int    InpMaxMartingale = 10;            // Jumlah maksimal Martingale auto trade (seterusnya pakai lot terakhir)
+input int    InpMaxMartingale = 100;           // Jumlah maksimal Martingale auto trade (seterusnya pakai lot terakhir)
 input ulong  InpMagic         = 20261207;      // Magic number order
-input bool   InpFlashTaskbar  = true;          // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
+input bool   InpFlashTaskbar  = false;         // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
 input double InpAutoCloseProfit = 10000.0;     // Nilai dasar target auto close (tombol N = N x nilai ini)
-input bool   InpAutoCloseOn   = false;         // Auto close aktif saat EA dimulai
+input bool   InpAutoCloseOn   = true;          // Auto close aktif saat EA dimulai
+input bool   InpAutoTradeOn   = false;         // Auto trade aktif saat EA dimulai
 input int    InpBBPeriod      = 20;            // Periode Bollinger Bands
 input double InpBBDev         = 2.0;           // Deviasi Bollinger Bands
-input int    InpWPRPeriod     = 14;            // Periode Williams %R
+input int    InpWPRPeriod     = 1;             // Periode Williams %R
 input double InpWPROverbought = -20.0;         // Level Overbought WPR (SELL)
 input double InpWPROversold   = -80.0;         // Level Oversold WPR (BUY)
 input ENUM_TIMEFRAMES InpWebTF1 = PERIOD_M1;   // Timeframe Grafik Web 1
 input ENUM_TIMEFRAMES InpWebTF2 = PERIOD_M5;   // Timeframe Grafik Web 2
 input ENUM_TIMEFRAMES InpWebTF3 = PERIOD_M15;  // Timeframe Grafik Web 3
-input double InpAutoDistance   = 100.0;        // Jarak antar transaksi otomatis (poin)
+input double InpAutoDistance   = 300.0;        // Jarak antar transaksi otomatis (poin)
 input bool   InpAutoStrongOnly = false;        // Auto trade hanya saat STRONG (false = ANALISA BUY/SELL)
 
 bool   g_autoClose = false;
@@ -416,6 +418,7 @@ int OnInit()
    SetupChartAppearance();
    g_origBg = clrWhite;
    g_autoClose = InpAutoCloseOn;
+   g_autoTrade = InpAutoTradeOn;
    g_target    = InpAutoCloseProfit;
    g_hBB       = iBands(_Symbol, PERIOD_CURRENT, InpBBPeriod, 0, InpBBDev, PRICE_CLOSE);
    g_hWPR      = iWPR(_Symbol, PERIOD_CURRENT, InpWPRPeriod);
@@ -505,12 +508,22 @@ void CreatePanel()
    ObjectCreate(0, bg, OBJ_RECTANGLE_LABEL, 0, 0, 0);
    ObjectSetInteger(0, bg, OBJPROP_XDISTANCE, InpX - 5);
    ObjectSetInteger(0, bg, OBJPROP_YDISTANCE, InpY - 5);
-   ObjectSetInteger(0, bg, OBJPROP_XSIZE, 1220);
-   ObjectSetInteger(0, bg, OBJPROP_YSIZE, 530);
+   ObjectSetInteger(0, bg, OBJPROP_XSIZE, InpShowPanel ? 1220 : 320);
+   ObjectSetInteger(0, bg, OBJPROP_YSIZE, InpShowPanel ? 530  : 92);
    ObjectSetInteger(0, bg, OBJPROP_BGCOLOR, C'25,25,35');
    ObjectSetInteger(0, bg, OBJPROP_BORDER_TYPE, BORDER_FLAT);
    ObjectSetInteger(0, bg, OBJPROP_COLOR, clrGray);
    ObjectSetInteger(0, bg, OBJPROP_SELECTABLE, false);
+
+   if(!InpShowPanel)
+   {
+      int dy = 20;
+      CreateLabel("Balance",    InpX, InpY,          "", clrWhite, 9);
+      CreateLabel("Equity",     InpX, InpY + dy,     "", clrWhite, 9);
+      CreateLabel("Profit",     InpX, InpY + dy * 2, "", clrWhite, 9);
+      CreateLabel("RealProfit", InpX, InpY + dy * 3, "", clrWhite, 9);
+      return;
+   }
 
    // 10 tombol BUY & 10 tombol SELL (lot martingale)
    int bx = InpX + 295;
@@ -769,6 +782,7 @@ string PadL(string s, int len)
 
 void UpdateHistory()
 {
+   if(!InpShowPanel) return;
    g_lastHistUpdate = TimeLocal();
    datetime toTime = (TimeCurrent() > TimeLocal() ? TimeCurrent() : TimeLocal()) + 86400;
    if(!HistorySelect(0, toTime)) return;
@@ -940,6 +954,7 @@ void UpdatePanel()
    SetText("Equity",     "Ekuiti    : " + Fmt(AccountInfoDouble(ACCOUNT_EQUITY)) + " " + cur);
    SetText("Profit",     "Total P/L : " + Fmt(total) + " (" + IntegerToString(cnt) + " posisi)", PLColor(total));
    SetText("RealProfit", "Keuntungan: " + (realProfit > 0 ? "+" : "") + Fmt(realProfit), PLColor(realProfit));
+   if(!InpShowPanel) { ChartRedraw(); return; }
    SetText("BuyLot",  "Lot Buy   : " + Fmt(bl));
    SetText("BuyPL",   "P/L Buy   : " + Fmt(bp), PLColor(bp));
    SetText("SellLot", "Lot Sell  : " + Fmt(sl));
