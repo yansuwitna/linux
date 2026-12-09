@@ -26,6 +26,7 @@ input int    InpMaxMartingale = 100;           // Jumlah maksimal Martingale aut
 input ulong  InpMagic         = 20261207;      // Magic number order
 input bool   InpFlashTaskbar  = false;         // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
 input double InpAutoCloseProfit = 10000.0;     // Nilai dasar target auto close (tombol N = N x nilai ini)
+input double InpAutoCloseLoss   = 0.0;         // Batas kerugian auto close semua transaksi (0 = nonaktif)
 input bool   InpAutoCloseOn   = true;          // Auto close aktif saat EA dimulai
 input bool   InpAutoTradeOn   = false;         // Auto trade aktif saat EA dimulai
 input int    InpBBPeriod      = 20;            // Periode Bollinger Bands
@@ -701,12 +702,25 @@ void CheckAutoTrade()
 
 void CheckAutoClose()
 {
-   if(!g_autoClose) return;
+   double maxLoss   = MathAbs(InpAutoCloseLoss);
+   bool checkProfit = g_autoClose;
+   bool checkLoss   = (maxLoss > 0.0);
+   if(!checkProfit && !checkLoss) return;
+
    double bl, sl, bp, sp; int cnt;
    CalcPositions(bl, sl, bp, sp, cnt);
-   if(cnt > 0 && (bp + sp) >= g_target)
+   if(cnt <= 0) return;
+
+   double total = bp + sp;
+   if(checkProfit && total >= g_target)
    {
-      Print("Auto close: profit ", Fmt(bp + sp), " >= target ", Fmt(g_target));
+      Print("Auto close: profit ", Fmt(total), " >= target ", Fmt(g_target));
+      ClosePositions(-1);
+      return;
+   }
+   if(checkLoss && total <= -maxLoss)
+   {
+      Print("Auto close loss: kerugian ", Fmt(total), " <= -", Fmt(maxLoss));
       ClosePositions(-1);
    }
 }
