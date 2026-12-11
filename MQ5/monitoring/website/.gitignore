@@ -1,0 +1,19 @@
+node_modules/
+.next/
+.next-build/
+out/
+build/
+
+# Database SQLite lokal
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Env lokal
+.env
+.env.local
+
+# Log
+*.log
+npm-debug.log*

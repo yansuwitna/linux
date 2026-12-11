@@ -13,32 +13,32 @@ input bool   InpAllSymbols    = false;         // Hitung semua simbol (false = s
 input bool   InpFilterMagic   = true;          // Filter berdasarkan Magic Number (isolasi per grafik)
 input double InpModal         = 1000000000.0;  // Modal awal akun
 input double InpProfitMultiplier = 1.0;        // Pengali keuntungan (misal 0.01 untuk akun cent)
-input double InpProfitTarget  = 0.0;           // Notifikasi jika total profit > nilai ini
+input double InpProfitTarget  = 1000000000.0;  // Notifikasi jika total profit > nilai ini
 input string InpSoundFile     = "alert.wav";   // File suara (folder MT5\Sounds)
 input int    InpSoundInterval = 3;             // Interval bunyi (detik)
 input color  InpBlinkColor    = clrDarkGreen;  // Warna kedip
-input bool   InpShowPanel     = true;          // Tampilkan Panel Info Grafik
+input bool   InpShowPanel     = false;         // Tampilkan Panel Info Grafik
 input int    InpX             = 200;           // Posisi X panel
 input int    InpY             = 25;            // Posisi Y panel
 input double InpLot           = 0.01;          // Lot awal (tombol 1)
 input double InpMartingale    = 2.0;           // Pengali Martingale per tombol
+input int    InpMartingaleSame = 1;            // Jml Martingale Sama (transaksi per level lot)
 input int    InpMaxMartingale = 100;           // Jumlah maksimal Martingale auto trade (seterusnya pakai lot terakhir)
 input ulong  InpMagic         = 20261207;      // Magic number order
 input bool   InpFlashTaskbar  = false;         // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
 input double InpAutoCloseProfit = 10000.0;     // Nilai dasar target auto close (tombol N = N x nilai ini)
 input double InpAutoCloseLoss   = 0.0;         // Batas kerugian auto close semua transaksi (0 = nonaktif)
 input bool   InpAutoCloseOn   = true;          // Auto close aktif saat EA dimulai
-input bool   InpAutoTradeOn   = false;         // Auto trade aktif saat EA dimulai
+input bool   InpAutoTradeOn   = true;          // Auto trade aktif saat EA dimulai
 input int    InpBBPeriod      = 20;            // Periode Bollinger Bands
 input double InpBBDev         = 2.0;           // Deviasi Bollinger Bands
 input int    InpWPRPeriod     = 1;             // Periode Williams %R
 input double InpWPROverbought = -20.0;         // Level Overbought WPR (SELL)
 input double InpWPROversold   = -80.0;         // Level Oversold WPR (BUY)
-input ENUM_TIMEFRAMES InpWebTF1 = PERIOD_M1;   // Timeframe Grafik Web 1
-input ENUM_TIMEFRAMES InpWebTF2 = PERIOD_M5;   // Timeframe Grafik Web 2
-input ENUM_TIMEFRAMES InpWebTF3 = PERIOD_M15;  // Timeframe Grafik Web 3
-input double InpAutoDistance   = 300.0;        // Jarak antar transaksi otomatis (poin)
+input double InpAutoDistance   = 100.0;        // Jarak antar transaksi otomatis (poin)
 input bool   InpAutoStrongOnly = false;        // Auto trade hanya saat STRONG (false = ANALISA BUY/SELL)
+input string InpWebsiteUrl     = "http://127.0.0.1:3000/api/reports"; // URL API website (laporan close all)
+input string InpWebsiteKey     = "1234567890"; // API Key website (opsional, header X-API-Key)
 
 bool   g_autoClose = false;
 bool   g_autoTrade = false;
@@ -46,9 +46,6 @@ double g_target    = 0;
 int    g_targetIdx = 0;
 int    g_hBB       = INVALID_HANDLE;
 int    g_hWPR      = INVALID_HANDLE;
-ENUM_TIMEFRAMES g_webTF[3];
-int    g_hBB_Web[3]  = {INVALID_HANDLE, INVALID_HANDLE, INVALID_HANDLE};
-int    g_hWPR_Web[3] = {INVALID_HANDLE, INVALID_HANDLE, INVALID_HANDLE};
 
 // Uncomment baris di bawah jika ingin mengaktifkan kedip taskbar di Windows (tidak didukung di Strategy Tester / Linux)
 // #define USE_DLL_FLASH
@@ -82,305 +79,12 @@ bool   g_minimized    = false;
 color  g_origBg;
 datetime g_lastSound      = 0;
 datetime g_lastHistUpdate = 0;
-datetime g_lastWebExport  = 0;
 
-string JsonEsc(string s)
+double LotForLevel(int idx) // idx transaksi (0..): lot sama diulang InpMartingaleSame kali
 {
-   StringReplace(s, "\\", "\\\\");
-   StringReplace(s, "\"", "\\\"");
-   return s;
-}
-
-string BuildCandlesJson(ENUM_TIMEFRAMES tf, int hBB, int hWPR, int digits)
-{
-   string out = "[";
-   MqlRates rates[];
-   ArraySetAsSeries(rates, false);
-   int bars = CopyRates(_Symbol, tf, 0, 60, rates);
-   if(bars > 0 && hBB != INVALID_HANDLE && hWPR != INVALID_HANDLE)
-   {
-      double cMid[], cUp[], cLow[], cWpr[];
-      ArraySetAsSeries(cMid, false);
-      ArraySetAsSeries(cUp,  false);
-      ArraySetAsSeries(cLow, false);
-      ArraySetAsSeries(cWpr, false);
-      int nM = CopyBuffer(hBB,  0, 0, bars, cMid);
-      int nU = CopyBuffer(hBB,  1, 0, bars, cUp);
-      int nL = CopyBuffer(hBB,  2, 0, bars, cLow);
-      int nW = CopyBuffer(hWPR, 0, 0, bars, cWpr);
-      int n  = MathMin(bars, MathMin(MathMin(nM, nU), MathMin(nL, nW)));
-      for(int i = 0; i < n; i++)
-      {
-         string ts = TimeToString(rates[i].time, TIME_MINUTES);
-         if(i > 0) out += ",";
-         out += "[\"" + ts + "\","
-            + DoubleToString(rates[i].open,  digits) + ","
-            + DoubleToString(rates[i].high,  digits) + ","
-            + DoubleToString(rates[i].low,   digits) + ","
-            + DoubleToString(rates[i].close, digits) + ","
-            + DoubleToString(cUp[i],  digits) + ","
-            + DoubleToString(cMid[i], digits) + ","
-            + DoubleToString(cLow[i], digits) + ","
-            + DoubleToString(cWpr[i], 2) + "]";
-      }
-   }
-   return out + "]";
-}
-
-void ExportWebState()
-{
-   double bl, sl, bp, sp; int cnt;
-   CalcPositions(bl, sl, bp, sp, cnt);
-   string cur   = AccountInfoString(ACCOUNT_CURRENCY);
-   double bal   = AccountInfoDouble(ACCOUNT_BALANCE);
-   double eq    = AccountInfoDouble(ACCOUNT_EQUITY);
-   double total = bp + sp;
-
-   // Analisa BB & WPR
-   string bbTxt = "Menunggu data...", wprTxt = "Menunggu data...", mainTxt = "WAIT / NETRAL";
-   string bbTone = "neutral", wprTone = "neutral", mainTone = "neutral";
-   double bbLowVal = 0, bbUpVal = 0, wprVal = 0;
-   int digits = (int)SymbolInfoInteger(_Symbol, SYMBOL_DIGITS);
-   if(g_hBB != INVALID_HANDLE && g_hWPR != INVALID_HANDLE)
-   {
-      double bbMid[1], bbUp[1], bbLow[1], wpr[1];
-      if(CopyBuffer(g_hBB, 0, 0, 1, bbMid) > 0 && CopyBuffer(g_hBB, 1, 0, 1, bbUp) > 0 &&
-         CopyBuffer(g_hBB, 2, 0, 1, bbLow) > 0 && CopyBuffer(g_hWPR, 0, 0, 1, wpr) > 0)
-      {
-         double price = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-         bbLowVal = bbLow[0]; bbUpVal = bbUp[0]; wprVal = wpr[0];
-         int bbSig = 0, wprSig = 0;
-         if(price <= bbLow[0])      { bbSig =  1; bbTxt = "BUY (Lower Band)";  bbTone = "buy"; }
-         else if(price >= bbUp[0])  { bbSig = -1; bbTxt = "SELL (Upper Band)"; bbTone = "sell"; }
-         else if(price < bbMid[0])  { bbTxt = "NETRAL (Bawah Mid)"; }
-         else if(price > bbMid[0])  { bbTxt = "NETRAL (Atas Mid)"; }
-         else                       { bbTxt = "NETRAL"; }
-
-         if(wpr[0] <= InpWPROversold)        { wprSig =  1; wprTxt = "BUY (Oversold)";    wprTone = "buy"; }
-         else if(wpr[0] >= InpWPROverbought) { wprSig = -1; wprTxt = "SELL (Overbought)"; wprTone = "sell"; }
-         else                                { wprTxt = "NETRAL"; }
-
-         if(bbSig == 1 && wprSig == 1)           { mainTxt = "STRONG BUY";  mainTone = "strong_buy"; }
-         else if(bbSig == -1 && wprSig == -1)    { mainTxt = "STRONG SELL"; mainTone = "strong_sell"; }
-         else if((bbSig == 1 || wprSig == 1) && bbSig != -1 && wprSig != -1)
-                                                 { mainTxt = "ANALISA: BUY";  mainTone = "buy"; }
-         else if((bbSig == -1 || wprSig == -1) && bbSig != 1 && wprSig != 1)
-                                                 { mainTxt = "ANALISA: SELL"; mainTone = "sell"; }
-      }
-   }
-
-   // Transaksi berjalan
-   string openJson = "[";
-   int openShown = 0, openTotal = 0;
-   double openPL = 0, openVol = 0;
-   for(int i = PositionsTotal() - 1; i >= 0; i--)
-   {
-      if(PositionGetTicket(i) == 0 || !PosMatch()) continue;
-      string   sym = PositionGetString(POSITION_SYMBOL);
-      long     tp  = PositionGetInteger(POSITION_TYPE);
-      double   vol = PositionGetDouble(POSITION_VOLUME);
-      double   op  = PositionGetDouble(POSITION_PRICE_OPEN);
-      double   pl  = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
-      datetime dt  = (datetime)PositionGetInteger(POSITION_TIME);
-      openPL += pl; openVol += vol; openTotal++;
-      if(openShown < OPEN_ROWS)
-      {
-         string ts = TimeToString(dt, TIME_DATE | TIME_MINUTES);
-         string tm = StringSubstr(ts, 8, 2) + "/" + StringSubstr(ts, 5, 2) + " " + StringSubstr(ts, 11, 5);
-         if(openShown > 0) openJson += ",";
-         openJson += "{\"no\":" + IntegerToString(openShown + 1)
-                   + ",\"time\":\"" + tm + "\""
-                   + ",\"symbol\":\"" + JsonEsc(sym) + "\""
-                   + ",\"type\":\"" + (tp == POSITION_TYPE_BUY ? "BUY" : "SELL") + "\""
-                   + ",\"lot\":" + DoubleToString(vol, 2)
-                   + ",\"price\":" + DoubleToString(op, digits)
-                   + ",\"pl\":" + DoubleToString(pl, 2) + "}";
-         openShown++;
-      }
-   }
-   openJson += "]";
-
-   // 10 transaksi terakhir
-   string histJson = "[";
-   int histFound = 0, wins = 0, losses = 0;
-   double histPL = 0;
-   datetime toTime = (TimeCurrent() > TimeLocal() ? TimeCurrent() : TimeLocal()) + 86400;
-   if(HistorySelect(0, toTime))
-   {
-      int htot = HistoryDealsTotal();
-      for(int i = htot - 1; i >= 0 && histFound < HIST_ROWS; i--)
-      {
-         ulong ticket = HistoryDealGetTicket(i);
-         if(ticket == 0) continue;
-         long entry = HistoryDealGetInteger(ticket, DEAL_ENTRY);
-         if(entry != DEAL_ENTRY_OUT && entry != DEAL_ENTRY_INOUT && entry != DEAL_ENTRY_OUT_BY) continue;
-         long type = HistoryDealGetInteger(ticket, DEAL_TYPE);
-         if(type != DEAL_TYPE_BUY && type != DEAL_TYPE_SELL) continue;
-         string sym = HistoryDealGetString(ticket, DEAL_SYMBOL);
-         if(!DealMatch(ticket)) continue;
-         double vol = HistoryDealGetDouble(ticket, DEAL_VOLUME);
-         double pl  = HistoryDealGetDouble(ticket, DEAL_PROFIT) + HistoryDealGetDouble(ticket, DEAL_SWAP)
-                    + HistoryDealGetDouble(ticket, DEAL_COMMISSION) + HistoryDealGetDouble(ticket, DEAL_FEE);
-         datetime dt = (datetime)HistoryDealGetInteger(ticket, DEAL_TIME);
-         string ts = TimeToString(dt, TIME_DATE | TIME_MINUTES);
-         string tm = StringSubstr(ts, 8, 2) + "/" + StringSubstr(ts, 5, 2) + " " + StringSubstr(ts, 11, 5);
-         if(histFound > 0) histJson += ",";
-         histJson += "{\"no\":" + IntegerToString(histFound + 1)
-                   + ",\"time\":\"" + tm + "\""
-                   + ",\"symbol\":\"" + JsonEsc(sym) + "\""
-                   + ",\"type\":\"" + (type == DEAL_TYPE_SELL ? "BUY" : "SELL") + "\""
-                   + ",\"lot\":" + DoubleToString(vol, 2)
-                   + ",\"pl\":" + DoubleToString(pl, 2) + "}";
-         histPL += pl;
-         if(pl > 0) wins++; else if(pl < 0) losses++;
-         histFound++;
-      }
-   }
-   histJson += "]";
-
-   string lotsJson = "[", tpsJson = "[";
-   for(int i = 0; i < LOT_BTNS; i++)
-   {
-      if(i > 0) { lotsJson += ","; tpsJson += ","; }
-      lotsJson += DoubleToString(LotForLevel(i), 2);
-      tpsJson  += DoubleToString(InpAutoCloseProfit * (i + 1), 2);
-   }
-   lotsJson += "]"; tpsJson += "]";
-
-   // Data 3 grafik web sesuai input timeframe (hanya tampil di web)
-   string chartsJson = "[";
-   for(int c = 0; c < 3; c++)
-   {
-      string tfName = EnumToString(g_webTF[c]);
-      StringReplace(tfName, "PERIOD_", "");
-      if(c > 0) chartsJson += ",";
-      chartsJson += "{\"tf\":\"" + tfName + "\",\"candles\":"
-                  + BuildCandlesJson(g_webTF[c], g_hBB_Web[c], g_hWPR_Web[c], digits) + "}";
-   }
-   chartsJson += "]";
-
-   string json = "{"
-      + "\"updated\":\"" + TimeToString(TimeLocal(), TIME_DATE | TIME_SECONDS) + "\","
-      + "\"symbol\":\"" + JsonEsc(_Symbol) + "\","
-      + "\"timeframe\":\"" + EnumToString(_Period) + "\","
-      + "\"digits\":" + IntegerToString(digits) + ","
-      + "\"bid\":" + DoubleToString(SymbolInfoDouble(_Symbol, SYMBOL_BID), digits) + ","
-      + "\"charts\":" + chartsJson + ","
-      + "\"currency\":\"" + JsonEsc(cur) + "\","
-      + "\"balance\":" + DoubleToString(bal, 2) + ","
-      + "\"equity\":" + DoubleToString(eq, 2) + ","
-      + "\"modal\":" + DoubleToString(InpModal, 2) + ","
-      + "\"profit_multiplier\":" + DoubleToString(InpProfitMultiplier, 4) + ","
-      + "\"real_profit\":" + DoubleToString((bal - InpModal) * InpProfitMultiplier, 2) + ","
-      + "\"total_pl\":" + DoubleToString(total, 2) + ","
-      + "\"pos_count\":" + IntegerToString(cnt) + ","
-      + "\"buy_lot\":" + DoubleToString(bl, 2) + ","
-      + "\"buy_pl\":" + DoubleToString(bp, 2) + ","
-      + "\"sell_lot\":" + DoubleToString(sl, 2) + ","
-      + "\"sell_pl\":" + DoubleToString(sp, 2) + ","
-      + "\"sound_on\":" + (g_soundEnabled ? "true" : "false") + ","
-      + "\"blink_on\":" + (g_blinkEnabled ? "true" : "false") + ","
-      + "\"auto_close\":" + (g_autoClose ? "true" : "false") + ","
-      + "\"target\":" + DoubleToString(g_target, 2) + ","
-      + "\"target_idx\":" + IntegerToString(g_targetIdx) + ","
-      + "\"lot_levels\":" + lotsJson + ","
-      + "\"tp_levels\":" + tpsJson + ","
-      + "\"analysis\":{"
-         + "\"bb_period\":" + IntegerToString(InpBBPeriod) + ","
-         + "\"bb_dev\":" + DoubleToString(InpBBDev, 1) + ","
-         + "\"bb_text\":\"" + JsonEsc(bbTxt) + "\","
-         + "\"bb_low\":\"" + DoubleToString(bbLowVal, digits) + "\","
-         + "\"bb_up\":\"" + DoubleToString(bbUpVal, digits) + "\","
-         + "\"bb_tone\":\"" + bbTone + "\","
-         + "\"wpr_period\":" + IntegerToString(InpWPRPeriod) + ","
-         + "\"wpr_text\":\"" + JsonEsc(wprTxt) + "\","
-         + "\"wpr_val\":" + DoubleToString(wprVal, 2) + ","
-         + "\"wpr_tone\":\"" + wprTone + "\","
-         + "\"signal\":\"" + JsonEsc(mainTxt) + "\","
-         + "\"signal_tone\":\"" + mainTone + "\""
-      + "},"
-      + "\"open_positions\":" + openJson + ","
-      + "\"open_total_count\":" + IntegerToString(openTotal) + ","
-      + "\"open_total_pl\":" + DoubleToString(openPL, 2) + ","
-      + "\"open_total_lot\":" + DoubleToString(openVol, 2) + ","
-      + "\"history\":" + histJson + ","
-      + "\"hist_count\":" + IntegerToString(histFound) + ","
-      + "\"hist_pl\":" + DoubleToString(histPL, 2) + ","
-      + "\"hist_wins\":" + IntegerToString(wins) + ","
-      + "\"hist_losses\":" + IntegerToString(losses)
-      + "}";
-
-   int fh = FileOpen("monitor_web_state.json", FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_COMMON);
-   if(fh != INVALID_HANDLE)
-   {
-      FileWriteString(fh, json);
-      FileClose(fh);
-   }
-   g_lastWebExport = TimeLocal();
-}
-
-void ProcessWebCommands()
-{
-   if(!FileIsExist("monitor_web_cmd.txt", FILE_COMMON)) return;
-   int fh = FileOpen("monitor_web_cmd.txt", FILE_READ | FILE_TXT | FILE_ANSI | FILE_COMMON);
-   if(fh == INVALID_HANDLE) return;
-   string cmd = "";
-   if(!FileIsEnding(fh)) cmd = FileReadString(fh);
-   FileClose(fh);
-   FileDelete("monitor_web_cmd.txt", FILE_COMMON);
-
-   StringTrimLeft(cmd);
-   StringTrimRight(cmd);
-   if(cmd == "") return;
-
-   if(StringFind(cmd, "BUY:") == 0 || StringFind(cmd, "SELL:") == 0)
-   {
-      bool isBuy = (StringFind(cmd, "BUY:") == 0);
-      int  idx   = (int)StringToInteger(StringSubstr(cmd, isBuy ? 4 : 5));
-      if(idx >= 0 && idx < LOT_BTNS)
-      {
-         double lot = LotForLevel(idx);
-         trade.SetExpertMagicNumber(InpMagic);
-         bool ok = isBuy ? trade.Buy(lot, _Symbol, 0, 0, 0, "AMEA L" + IntegerToString(idx + 1))
-                         : trade.Sell(lot, _Symbol, 0, 0, 0, "AMEA L" + IntegerToString(idx + 1));
-         if(!ok) Print("Web gagal ", isBuy ? "BUY " : "SELL ", lot, " err=", trade.ResultRetcode(), " ", trade.ResultRetcodeDescription());
-      }
-   }
-   else if(StringFind(cmd, "TP:") == 0)
-   {
-      int idx = (int)StringToInteger(StringSubstr(cmd, 3));
-      if(idx >= 0 && idx < LOT_BTNS)
-      {
-         g_targetIdx = idx;
-         g_target    = InpAutoCloseProfit * (g_targetIdx + 1);
-         UpdateAlertButton();
-      }
-   }
-   else if(cmd == "CLOSE_ALL")    ClosePositions(-1);
-   else if(cmd == "CLOSE_BUY")    ClosePositions(POSITION_TYPE_BUY);
-   else if(cmd == "CLOSE_SELL")   ClosePositions(POSITION_TYPE_SELL);
-   else if(cmd == "CLOSE_PROFIT") CloseProfitPositions();
-   else if(cmd == "TOGGLE_AUTO")  { g_autoClose = !g_autoClose; UpdateAlertButton(); }
-   else if(cmd == "TOGGLE_SOUND")
-   {
-      g_soundEnabled = !g_soundEnabled;
-      if(!g_soundEnabled) PlaySound(NULL);
-      UpdateAlertButton();
-   }
-   else if(cmd == "TOGGLE_BLINK")
-   {
-      g_blinkEnabled = !g_blinkEnabled;
-      if(!g_blinkEnabled) { g_blinkState = false; ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_origBg); FlashTaskbar(false); }
-      UpdateAlertButton();
-   }
-
-   UpdatePanel();
-   ExportWebState();
-}
-
-double LotForLevel(int idx) // idx 0..9
-{
-   double lot  = InpLot * MathPow(InpMartingale, idx);
+   int same   = MathMax(1, InpMartingaleSame);
+   int level  = idx / same; // pembagian bulat: 0,1 -> level 0; 2,3 -> level 1; dst.
+   double lot = InpLot * MathPow(InpMartingale, level);
    double step = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_STEP);
    double vmin = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MIN);
    double vmax = SymbolInfoDouble(_Symbol, SYMBOL_VOLUME_MAX);
@@ -423,14 +127,6 @@ int OnInit()
    g_target    = InpAutoCloseProfit;
    g_hBB       = iBands(_Symbol, PERIOD_CURRENT, InpBBPeriod, 0, InpBBDev, PRICE_CLOSE);
    g_hWPR      = iWPR(_Symbol, PERIOD_CURRENT, InpWPRPeriod);
-   g_webTF[0]  = InpWebTF1;
-   g_webTF[1]  = InpWebTF2;
-   g_webTF[2]  = InpWebTF3;
-   for(int i = 0; i < 3; i++)
-   {
-      g_hBB_Web[i]  = iBands(_Symbol, g_webTF[i], InpBBPeriod, 0, InpBBDev, PRICE_CLOSE);
-      g_hWPR_Web[i] = iWPR(_Symbol, g_webTF[i], InpWPRPeriod);
-   }
    if(g_hBB  != INVALID_HANDLE && !HasIndicator("Bands("))
       ChartIndicatorAdd(0, 0, g_hBB);
    if(g_hWPR != INVALID_HANDLE && !HasIndicator("%R("))
@@ -439,7 +135,6 @@ int OnInit()
    EventSetMillisecondTimer(500);
    UpdateHistory();
    UpdatePanel();
-   ExportWebState();
    return(INIT_SUCCEEDED);
 }
 
@@ -448,11 +143,6 @@ void OnDeinit(const int reason)
    EventKillTimer();
    if(g_hBB  != INVALID_HANDLE) IndicatorRelease(g_hBB);
    if(g_hWPR != INVALID_HANDLE) IndicatorRelease(g_hWPR);
-   for(int i = 0; i < 3; i++)
-   {
-      if(g_hBB_Web[i]  != INVALID_HANDLE) IndicatorRelease(g_hBB_Web[i]);
-      if(g_hWPR_Web[i] != INVALID_HANDLE) IndicatorRelease(g_hWPR_Web[i]);
-   }
    ChartSetInteger(0, CHART_COLOR_BACKGROUND, g_origBg);
    FlashTaskbar(false);
    ObjectsDeleteAll(0, PFX);
@@ -463,13 +153,11 @@ void OnTick()  { CheckAutoClose(); CheckAutoTrade(); UpdatePanel(); }
 void OnTrade() { UpdateHistory(); UpdatePanel(); }
 void OnTimer()
 {
-   ProcessWebCommands();
    CheckAutoClose();
    CheckAutoTrade();
    if(TimeLocal() - g_lastHistUpdate >= 5) UpdateHistory();
    UpdatePanel();
    HandleAlert();
-   if(TimeLocal() - g_lastWebExport >= 1) ExportWebState();
 }
 
 //+------------------------------------------------------------------+
@@ -691,8 +379,9 @@ void CheckAutoTrade()
          return;
    }
 
-   int maxLvl = MathMax(1, InpMaxMartingale) - 1;
-   int lvl = MathMin(sameCount, maxLvl);
+   int same    = MathMax(1, InpMartingaleSame);
+   int maxLvl  = (MathMax(1, InpMaxMartingale) - 1) * same;
+   int lvl     = MathMin(sameCount, maxLvl);
    double lot = LotForLevel(lvl);
    trade.SetExpertMagicNumber(InpMagic);
    bool ok = (sig == 1) ? trade.Buy(lot, _Symbol, 0, 0, 0, "AMEA AUTO L" + IntegerToString(lvl + 1))
@@ -1006,16 +695,117 @@ void HandleAlert()
 }
 
 //+------------------------------------------------------------------+
+string JsonEscape(string s)
+{
+   StringReplace(s, "\\", "\\\\");
+   StringReplace(s, "\"", "\\\"");
+   StringReplace(s, "\r", "");
+   StringReplace(s, "\n", " ");
+   return s;
+}
+
+// Susun semua input EA sebagai JSON (API key disamarkan)
+string BuildInputsJson()
+{
+   string s = "{";
+   s += "\"InpAllSymbols\":\""       + (InpAllSymbols ? "true" : "false") + "\",";
+   s += "\"InpFilterMagic\":\""      + (InpFilterMagic ? "true" : "false") + "\",";
+   s += "\"InpModal\":\""            + DoubleToString(InpModal, 2) + "\",";
+   s += "\"InpProfitMultiplier\":\"" + DoubleToString(InpProfitMultiplier, 4) + "\",";
+   s += "\"InpProfitTarget\":\""     + DoubleToString(InpProfitTarget, 2) + "\",";
+   s += "\"InpSoundFile\":\""        + JsonEscape(InpSoundFile) + "\",";
+   s += "\"InpSoundInterval\":\""    + IntegerToString(InpSoundInterval) + "\",";
+   s += "\"InpBlinkColor\":\""       + ColorToString(InpBlinkColor, true) + "\",";
+   s += "\"InpShowPanel\":\""        + (InpShowPanel ? "true" : "false") + "\",";
+   s += "\"InpX\":\""                + IntegerToString(InpX) + "\",";
+   s += "\"InpY\":\""                + IntegerToString(InpY) + "\",";
+   s += "\"InpLot\":\""              + DoubleToString(InpLot, 2) + "\",";
+   s += "\"InpMartingale\":\""       + DoubleToString(InpMartingale, 2) + "\",";
+   s += "\"InpMartingaleSame\":\""   + IntegerToString(InpMartingaleSame) + "\",";
+   s += "\"InpMaxMartingale\":\""    + IntegerToString(InpMaxMartingale) + "\",";
+   s += "\"InpMagic\":\""            + IntegerToString((long)InpMagic) + "\",";
+   s += "\"InpFlashTaskbar\":\""     + (InpFlashTaskbar ? "true" : "false") + "\",";
+   s += "\"InpAutoCloseProfit\":\""  + DoubleToString(InpAutoCloseProfit, 2) + "\",";
+   s += "\"InpAutoCloseLoss\":\""    + DoubleToString(InpAutoCloseLoss, 2) + "\",";
+   s += "\"InpAutoCloseOn\":\""      + (InpAutoCloseOn ? "true" : "false") + "\",";
+   s += "\"InpAutoTradeOn\":\""      + (InpAutoTradeOn ? "true" : "false") + "\",";
+   s += "\"InpBBPeriod\":\""         + IntegerToString(InpBBPeriod) + "\",";
+   s += "\"InpBBDev\":\""            + DoubleToString(InpBBDev, 2) + "\",";
+   s += "\"InpWPRPeriod\":\""        + IntegerToString(InpWPRPeriod) + "\",";
+   s += "\"InpWPROverbought\":\""    + DoubleToString(InpWPROverbought, 2) + "\",";
+   s += "\"InpWPROversold\":\""      + DoubleToString(InpWPROversold, 2) + "\",";
+   s += "\"InpAutoDistance\":\""     + DoubleToString(InpAutoDistance, 2) + "\",";
+   s += "\"InpAutoStrongOnly\":\""   + (InpAutoStrongOnly ? "true" : "false") + "\",";
+   s += "\"InpWebsiteUrl\":\""       + JsonEscape(InpWebsiteUrl) + "\",";
+   s += "\"InpWebsiteKey\":\""       + (InpWebsiteKey == "" ? "" : "********") + "\"";
+   s += "}";
+   return s;
+}
+
+// Kirim laporan ke website saat semua posisi ditutup
+void SendCloseAllReport(int closedCount, double totalLot)
+{
+   if(InpWebsiteUrl == "") return;
+   if(MQLInfoInteger(MQL_TESTER)) return; // WebRequest tidak tersedia di Strategy Tester
+
+   string body = "{"
+      + "\"account\":" + IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN)) + ","
+      + "\"account_name\":\"" + JsonEscape(AccountInfoString(ACCOUNT_NAME)) + "\","
+      + "\"server\":\"" + JsonEscape(AccountInfoString(ACCOUNT_SERVER)) + "\","
+      + "\"currency\":\"" + JsonEscape(AccountInfoString(ACCOUNT_CURRENCY)) + "\","
+      + "\"symbol\":\"" + JsonEscape(_Symbol) + "\","
+      + "\"magic\":" + IntegerToString((long)InpMagic) + ","
+      + "\"closed_count\":" + IntegerToString(closedCount) + ","
+      + "\"total_lot\":" + DoubleToString(totalLot, 2) + ","
+      + "\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ","
+      + "\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ","
+      + "\"inputs\":" + BuildInputsJson() + ","
+      + "\"closed_at\":\"" + TimeToString(TimeLocal(), TIME_DATE | TIME_SECONDS) + "\""
+      + "}";
+
+   string headers = "Content-Type: application/json\r\n";
+   if(InpWebsiteKey != "") headers += "X-API-Key: " + InpWebsiteKey + "\r\n";
+
+   char data[], result[];
+   string resultHeaders;
+   int len = StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8);
+   if(len > 0) ArrayResize(data, len - 1); // buang null terminator
+
+   ResetLastError();
+   int code = WebRequest("POST", InpWebsiteUrl, headers, 5000, data, result, resultHeaders);
+   if(code == -1)
+      Print("Website: gagal kirim laporan (err=", GetLastError(),
+            "). Tambahkan URL ke Tools > Options > Expert Advisors > Allow WebRequest.");
+   else if(code >= 200 && code < 300)
+      Print("Website: laporan close all terkirim (", closedCount,
+            " trx, total lot ", DoubleToString(totalLot, 2), ").");
+   else
+      Print("Website: server membalas HTTP ", code, " ", CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8));
+}
+
+//+------------------------------------------------------------------+
 void ClosePositions(int type) // -1 semua, POSITION_TYPE_BUY / SELL
 {
+   int    closedCount = 0;
+   double closedLot   = 0;
+
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong ticket = PositionGetTicket(i);
       if(ticket == 0 || !PosMatch()) continue;
       if(type != -1 && PositionGetInteger(POSITION_TYPE) != type) continue;
+      double vol = PositionGetDouble(POSITION_VOLUME);
       if(!trade.PositionClose(ticket))
+      {
          Print("Gagal close #", ticket, " err=", trade.ResultRetcode(), " ", trade.ResultRetcodeDescription());
+         continue;
+      }
+      if(type == -1) { closedCount++; closedLot += vol; }
    }
+
+   // Laporkan ke website setelah semua posisi berhasil ditutup
+   if(type == -1 && closedCount > 0)
+      SendCloseAllReport(closedCount, closedLot);
 }
 
 void CloseProfitPositions()
