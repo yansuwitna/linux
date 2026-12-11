@@ -11,11 +11,12 @@ Data yang dikirim EA:
 
 Data ditampilkan dalam **kartu ringkasan**, **tabel**, dan **grafik**.
 Kartu ringkasan menampilkan total laporan, total transaksi, total lot, **Total
-Keuntungan**, **Keuntungan Nyata** (Total Keuntungan × `InpProfitMultiplier`),
-dan saldo terakhir.
+Keuntungan** (saldo terakhir − `InpModal`), **Keuntungan Nyata** (Total
+Keuntungan × `InpProfitMultiplier`), dan saldo terakhir.
 Tabel memuat kolom **Keuntungan** (saldo laporan saat ini dikurangi saldo
-laporan sebelumnya) dan **Keuntungan Real** (Keuntungan × `InpProfitMultiplier`
-dari input EA pada laporan tersebut). Di bawah tabel terdapat bagian **Informasi Input** yang
+laporan sebelumnya; khusus laporan paling lama dihitung dari saldo −
+`InpModal`) dan **Keuntungan Real** (Keuntungan × `InpProfitMultiplier`
+aktif di EA). Di bawah tabel terdapat bagian **Informasi Input** yang
 menampilkan seluruh input EA beserta nilainya dari laporan terbaru, termasuk
 status ON/OFF dan API key yang disamarkan.
 

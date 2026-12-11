@@ -358,21 +358,38 @@ export default function ReportDashboard() {
     return Number.isFinite(raw) ? raw : 1;
   }, [latestInputs]);
 
-  const totalProfit = Number(summary.total_profit) || 0;
+  const modal = useMemo(() => {
+    const raw = latestInputs ? Number(latestInputs.InpModal) : NaN;
+    return Number.isFinite(raw) ? raw : null;
+  }, [latestInputs]);
+
+  const lastBalance = Number(summary.last_balance) || 0;
+  const totalProfit =
+    modal === null ? Number(summary.total_profit) || 0 : lastBalance - modal;
   const realProfit = totalProfit * profitMultiplier;
 
   const tableRows = useMemo(
     () =>
-      reports.map((report) => ({
-        ...report,
-        // Tidak disimpan di database: dihitung dari Keuntungan x pengali
-        // keuntungan (InpProfitMultiplier) yang sedang aktif di EA.
-        real_profit:
+      reports.map((report) => {
+        // Baris pertama (laporan paling lama) tidak punya saldo sebelumnya,
+        // jadi keuntungannya dihitung dari Saldo - Modal (InpModal).
+        const profit =
           report.profit === null || report.profit === undefined
-            ? null
-            : report.profit * profitMultiplier,
-      })),
-    [reports, profitMultiplier]
+            ? modal === null
+              ? null
+              : report.balance - modal
+            : report.profit;
+
+        return {
+          ...report,
+          profit,
+          real_profit:
+            profit === null || profit === undefined
+              ? null
+              : profit * profitMultiplier,
+        };
+      }),
+    [reports, profitMultiplier, modal]
   );
 
   const totalPages = Math.max(1, Math.ceil(tableRows.length / pageSize));
@@ -460,7 +477,7 @@ export default function ReportDashboard() {
             {formatSignedInteger(totalProfit)}{' '}
             <span className="small muted">{latestCurrency}</span>
           </div>
-          <div className="card-sub">Akumulasi keuntungan seluruh laporan</div>
+          <div className="card-sub">Saldo terakhir &minus; modal awal (InpModal)</div>
         </article>
         <article className="card">
           <div className="card-label">Keuntungan Nyata</div>

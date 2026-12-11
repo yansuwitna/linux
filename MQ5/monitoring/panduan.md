@@ -182,14 +182,16 @@ laporan karena bukan penutupan semua posisi.
 Halaman utama `http://localhost:3000` menampilkan:
 
 - **Kartu ringkasan**: total laporan, total transaksi, total lot, **Total
-  Keuntungan**, **Keuntungan Nyata** (Total Keuntungan × `InpProfitMultiplier`),
-  dan saldo terakhir
+  Keuntungan** (saldo terakhir − `InpModal`), **Keuntungan Nyata** (Total
+  Keuntungan × `InpProfitMultiplier`), dan saldo terakhir
 - **Grafik saldo** setelah close all
 - **Grafik total lot & jumlah transaksi** per laporan
 - **Tabel laporan** lengkap dengan akun, simbol, saldo, keuntungan, dan keuntungan real.
   Kolom **Keuntungan** dihitung dari saldo laporan saat ini dikurangi saldo
-  laporan sebelumnya, sedangkan **Keuntungan Real** = Keuntungan ×
-  `InpProfitMultiplier` (pengali keuntungan aktif di EA).
+  laporan sebelumnya. Khusus laporan paling lama (baris No. 1), keuntungannya
+  dihitung dari **saldo − `InpModal`** karena belum ada saldo sebelumnya.
+  **Keuntungan Real** = Keuntungan × `InpProfitMultiplier` (pengali keuntungan
+  aktif di EA).
 - **Pagination tabel** dengan pilihan 10, 25, 50, atau 100 baris per halaman.
 - **Informasi Input** di bawah tabel: menampilkan seluruh input EA beserta
   nilainya dari laporan terbaru (status ON/OFF, dan `InpWebsiteKey` disamarkan).
