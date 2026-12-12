@@ -143,6 +143,27 @@ lot   = InpLot × InpMartingale ^ level
 Nilai default `InpMartingaleSame = 1`, sehingga perilaku martingale sama seperti
 sebelumnya.
 
+### Tutup Awal
+
+Tiga input untuk menutup semua posisi lebih awal:
+
+| Input | Default | Keterangan |
+| --- | --- | --- |
+| `InpEarlyClose` | `true` | Aktifkan fitur Tutup Awal |
+| `InpEarlyTrades` | `5` | Jumlah transaksi maksimal agar Tutup Awal berlaku |
+| `InpEarlyProfit` | `5000` | Total keuntungan minimal untuk memicu Tutup Awal |
+
+Aturannya:
+
+- Jika jumlah posisi terbuka **1 sampai `InpEarlyTrades`** dan total profit
+  **≥ `InpEarlyProfit`**, semua posisi langsung ditutup.
+- Jika jumlah posisi **lebih dari `InpEarlyTrades`**, fitur Tutup Awal tidak
+  dipakai dan EA kembali memakai teknik auto close lama (target TP /
+  `InpAutoCloseProfit`).
+
+Contoh dengan default: 1–5 posisi dan total profit mencapai 5000 → close all.
+Jika sudah 6 posisi atau lebih, target auto close lama yang berlaku.
+
 ### Izinkan WebRequest
 
 EA mengirim data melalui `WebRequest`, sehingga URL harus diizinkan:

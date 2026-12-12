@@ -28,6 +28,9 @@ input ulong  InpMagic         = 20261207;      // Magic number order
 input bool   InpFlashTaskbar  = false;         // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
 input double InpAutoCloseProfit = 10000.0;     // Nilai dasar target auto close (tombol N = N x nilai ini)
 input double InpAutoCloseLoss   = 0.0;         // Batas kerugian auto close semua transaksi (0 = nonaktif)
+input bool   InpEarlyClose      = true;        // Tutup Awal
+input int    InpEarlyTrades     = 5;           // Jml Transaksi (maksimal untuk tutup awal)
+input double InpEarlyProfit     = 5000.0;      // Total Keuntungan Tutup Awal
 input bool   InpAutoCloseOn   = true;          // Auto close aktif saat EA dimulai
 input bool   InpAutoTradeOn   = true;          // Auto trade aktif saat EA dimulai
 input int    InpBBPeriod      = 20;            // Periode Bollinger Bands
@@ -394,13 +397,26 @@ void CheckAutoClose()
    double maxLoss   = MathAbs(InpAutoCloseLoss);
    bool checkProfit = g_autoClose;
    bool checkLoss   = (maxLoss > 0.0);
-   if(!checkProfit && !checkLoss) return;
+   bool earlyClose  = (InpEarlyClose && InpEarlyTrades > 0);
+   if(!checkProfit && !checkLoss && !earlyClose) return;
 
    double bl, sl, bp, sp; int cnt;
    CalcPositions(bl, sl, bp, sp, cnt);
    if(cnt <= 0) return;
 
    double total = bp + sp;
+
+   // Tutup Awal: jika jumlah transaksi masih <= batas, tutup semua saat
+   // total keuntungan mencapai target awal. Jika transaksi lebih banyak,
+   // gunakan teknik auto close lama di bawah.
+   if(earlyClose && cnt <= InpEarlyTrades && total >= InpEarlyProfit)
+   {
+      Print("Tutup awal: ", cnt, " trx, profit ", Fmt(total),
+            " >= ", Fmt(InpEarlyProfit));
+      ClosePositions(-1);
+      return;
+   }
+
    if(checkProfit && total >= g_target)
    {
       Print("Auto close: profit ", Fmt(total), " >= target ", Fmt(g_target));
@@ -727,6 +743,9 @@ string BuildInputsJson()
    s += "\"InpFlashTaskbar\":\""     + (InpFlashTaskbar ? "true" : "false") + "\",";
    s += "\"InpAutoCloseProfit\":\""  + DoubleToString(InpAutoCloseProfit, 2) + "\",";
    s += "\"InpAutoCloseLoss\":\""    + DoubleToString(InpAutoCloseLoss, 2) + "\",";
+   s += "\"InpEarlyClose\":\""       + (InpEarlyClose ? "true" : "false") + "\",";
+   s += "\"InpEarlyTrades\":\""      + IntegerToString(InpEarlyTrades) + "\",";
+   s += "\"InpEarlyProfit\":\""      + DoubleToString(InpEarlyProfit, 2) + "\",";
    s += "\"InpAutoCloseOn\":\""      + (InpAutoCloseOn ? "true" : "false") + "\",";
    s += "\"InpAutoTradeOn\":\""      + (InpAutoTradeOn ? "true" : "false") + "\",";
    s += "\"InpBBPeriod\":\""         + IntegerToString(InpBBPeriod) + "\",";
