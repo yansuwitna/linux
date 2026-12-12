@@ -10,13 +10,20 @@ Data yang dikirim EA:
 - Saldo terakhir setelah semua posisi ditutup
 
 Data ditampilkan dalam **kartu ringkasan**, **tabel**, dan **grafik**.
+Panel **waktu real-time** menampilkan hari, tanggal, jam:menit:detik, serta
+**Waktu Data** (waktu sekarang − waktu data baris No. 1 / data pertama) yang
+terus diperbarui setiap detik.
+
+Data laporan diperbarui otomatis saat EA mengirim laporan melalui **Server-Sent
+Events (SSE)** — bukan polling setiap interval waktu.
 Kartu ringkasan menampilkan total laporan, total transaksi, total lot, **Total
 Keuntungan** (saldo terakhir − `InpModal`), **Keuntungan Nyata** (Total
 Keuntungan × `InpProfitMultiplier`), dan saldo terakhir.
 Tabel memuat kolom **Keuntungan** (saldo laporan saat ini dikurangi saldo
-laporan sebelumnya; khusus laporan paling lama dihitung dari saldo −
-`InpModal`) dan **Keuntungan Real** (Keuntungan × `InpProfitMultiplier`
-aktif di EA). Di bawah tabel terdapat bagian **Informasi Input** yang
+laporan sebelumnya; khusus laporan paling lama memakai `close_profit` yang
+dihitung EA saat proses close, dengan fallback saldo − `InpModal` untuk data
+lama) dan **Keuntungan Real** (Keuntungan × `InpProfitMultiplier` aktif di EA).
+Di bawah tabel terdapat bagian **Informasi Input** yang
 menampilkan seluruh input EA beserta nilainya dari laporan terbaru, termasuk
 status ON/OFF dan API key yang disamarkan.
 
@@ -89,6 +96,7 @@ Contoh body yang dikirim EA:
   "magic": 20261207,
   "closed_count": 5,
   "total_lot": 0.31,
+  "close_profit": 250.75,
   "balance": 10250.75,
   "equity": 10250.75,
   "inputs": {

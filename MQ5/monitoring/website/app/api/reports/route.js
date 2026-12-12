@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import db from '@/lib/db';
+import { broadcastSse } from '@/lib/realtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -7,10 +8,10 @@ export const dynamic = 'force-dynamic';
 const insertReport = db.prepare(`
   INSERT INTO close_reports
     (account, account_name, server, currency, symbol, magic,
-     closed_count, total_lot, balance, equity, closed_at, inputs)
+     closed_count, total_lot, close_profit, balance, equity, closed_at, inputs)
   VALUES
     (@account, @account_name, @server, @currency, @symbol, @magic,
-     @closed_count, @total_lot, @balance, @equity, @closed_at, @inputs)
+     @closed_count, @total_lot, @close_profit, @balance, @equity, @closed_at, @inputs)
 `);
 
 const selectReportById = db.prepare(
@@ -38,6 +39,10 @@ const selectSummary = db.prepare(`
 
 const selectLastBalance = db.prepare(
   'SELECT balance FROM close_reports ORDER BY id DESC LIMIT 1'
+);
+
+const selectFirstReceived = db.prepare(
+  'SELECT received_at FROM close_reports ORDER BY id ASC LIMIT 1'
 );
 
 const selectTotalProfit = db.prepare(`
@@ -89,6 +94,7 @@ export async function GET(request) {
   const reports = selectReports.all(limit);
   const summary = selectSummary.get();
   const last = selectLastBalance.get();
+  const first = selectFirstReceived.get();
   const total = selectTotalProfit.get();
 
   return noStore({
@@ -99,6 +105,7 @@ export async function GET(request) {
       total_closed: summary.total_closed,
       total_lot: Number(summary.total_lot.toFixed(2)),
       total_profit: Number(total.total_profit.toFixed(2)),
+      first_received_at: first ? first.received_at : null,
       last_balance: last ? last.balance : 0,
     },
   });
@@ -131,6 +138,7 @@ export async function POST(request) {
   const totalLot = toNumber(body.total_lot ?? body.totalLot);
   const balance = toNumber(body.balance);
   const equity = toNumber(body.equity);
+  const closeProfit = toNumber(body.close_profit ?? body.closeProfit);
   const account = toNumber(body.account);
   const magic = toNumber(body.magic);
 
@@ -164,6 +172,7 @@ export async function POST(request) {
     magic: magic === null ? null : Math.trunc(magic),
     closed_count: closedCount,
     total_lot: totalLot,
+    close_profit: closeProfit,
     balance,
     equity,
     closed_at: toText(body.closed_at ?? body.closedAt, 50),
@@ -171,6 +180,12 @@ export async function POST(request) {
   });
 
   const report = selectReportById.get(info.lastInsertRowid);
+
+  broadcastSse({
+    type: 'report',
+    id: report.id,
+    received_at: report.received_at,
+  });
 
   return noStore({ ok: true, report }, { status: 201 });
 }
@@ -219,6 +234,8 @@ export async function DELETE(request) {
   } catch {
     // Tabel sqlite_sequence belum ada; abaikan.
   }
+
+  broadcastSse({ type: 'reset', deleted: info.changes });
 
   return noStore({ ok: true, deleted: info.changes });
 }

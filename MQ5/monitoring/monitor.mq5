@@ -743,7 +743,7 @@ string BuildInputsJson()
 }
 
 // Kirim laporan ke website saat semua posisi ditutup
-void SendCloseAllReport(int closedCount, double totalLot)
+void SendCloseAllReport(int closedCount, double totalLot, double closeProfit)
 {
    if(InpWebsiteUrl == "") return;
    if(MQLInfoInteger(MQL_TESTER)) return; // WebRequest tidak tersedia di Strategy Tester
@@ -757,6 +757,7 @@ void SendCloseAllReport(int closedCount, double totalLot)
       + "\"magic\":" + IntegerToString((long)InpMagic) + ","
       + "\"closed_count\":" + IntegerToString(closedCount) + ","
       + "\"total_lot\":" + DoubleToString(totalLot, 2) + ","
+      + "\"close_profit\":" + DoubleToString(closeProfit, 2) + ","
       + "\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ","
       + "\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ","
       + "\"inputs\":" + BuildInputsJson() + ","
@@ -788,6 +789,7 @@ void ClosePositions(int type) // -1 semua, POSITION_TYPE_BUY / SELL
 {
    int    closedCount = 0;
    double closedLot   = 0;
+   double balanceBefore = AccountInfoDouble(ACCOUNT_BALANCE);
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
@@ -803,9 +805,13 @@ void ClosePositions(int type) // -1 semua, POSITION_TYPE_BUY / SELL
       if(type == -1) { closedCount++; closedLot += vol; }
    }
 
-   // Laporkan ke website setelah semua posisi berhasil ditutup
+   // Laporkan ke website setelah semua posisi berhasil ditutup.
+   // Profit dihitung dari selisih saldo sebelum dan sesudah proses close.
    if(type == -1 && closedCount > 0)
-      SendCloseAllReport(closedCount, closedLot);
+   {
+      double closeProfit = AccountInfoDouble(ACCOUNT_BALANCE) - balanceBefore;
+      SendCloseAllReport(closedCount, closedLot, closeProfit);
+   }
 }
 
 void CloseProfitPositions()

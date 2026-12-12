@@ -190,6 +190,18 @@ server {
 
     client_max_body_size 2m;
 
+    # SSE: update data langsung dari EA tanpa buffering proxy
+    location /api/events {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 1h;
+    }
+
     location / {
         proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
@@ -211,6 +223,11 @@ sudo ln -s /etc/nginx/sites-available/monitor-website /etc/nginx/sites-enabled/
 sudo nginx -t
 sudo systemctl reload nginx
 ```
+
+> **SSE:** endpoint `/api/events` harus tanpa buffering Nginx (`proxy_buffering
+> off`). Jika memakai Cloudflare Tunnel, tidak perlu aturan tambahan karena
+> tunnel meneruskan koneksi secara langsung. Pastikan hanya ada **satu instance**
+> PM2 agar event realtime sampai ke semua browser.
 
 Tes di browser: `http://monitor.domain-anda.com`.
 

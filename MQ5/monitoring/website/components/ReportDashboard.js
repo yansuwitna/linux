@@ -123,6 +123,46 @@ function formatShortDate(value) {
   });
 }
 
+function formatDayName(date) {
+  if (!date) return '-';
+  return date.toLocaleDateString('id-ID', { weekday: 'long' });
+}
+
+function formatFullDate(date) {
+  if (!date) return '-';
+  return date.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+function formatClock(date) {
+  if (!date) return '-';
+  return date.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+}
+
+function formatDuration(totalSeconds) {
+  const seconds = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = seconds % 60;
+
+  const parts = [];
+  if (days > 0) parts.push(`${days} Hari`);
+  if (hours > 0) parts.push(`${hours} Jam`);
+  if (minutes > 0) parts.push(`${minutes} Menit`);
+  parts.push(`${secs} Detik`);
+
+  return parts.join(' ');
+}
+
 function ChartTooltip({ active, payload, label }) {
   if (!active || !payload || payload.length === 0) return null;
 
@@ -180,6 +220,47 @@ function MoonIcon() {
   );
 }
 
+function LiveInfo({ dataStartAt }) {
+  const [now, setNow] = useState(null);
+
+  useEffect(() => {
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const startDate = toDate(dataStartAt);
+  const dataAge = now && startDate ? (now - startDate) / 1000 : null;
+
+  return (
+    <section className="live-info">
+      <article className="live-info-card">
+        <div className="live-info-label">Hari</div>
+        <div className="live-info-value">{formatDayName(now)}</div>
+      </article>
+      <article className="live-info-card">
+        <div className="live-info-label">Tanggal</div>
+        <div className="live-info-value">{formatFullDate(now)}</div>
+      </article>
+      <article className="live-info-card">
+        <div className="live-info-label">Waktu Sekarang</div>
+        <div className="live-info-value clock-value">{formatClock(now)}</div>
+      </article>
+      <article className="live-info-card">
+        <div className="live-info-label">Waktu Data</div>
+        <div className="live-info-value">
+          {dataAge === null ? '-' : formatDuration(dataAge)}
+        </div>
+        <div className="live-info-sub">
+          {startDate
+            ? `Data pertama ${formatDateTime(startDate.toISOString())}`
+            : 'Belum ada data'}
+        </div>
+      </article>
+    </section>
+  );
+}
+
 export default function ReportDashboard() {
   const [reports, setReports] = useState([]);
   const [summary, setSummary] = useState({
@@ -187,6 +268,7 @@ export default function ReportDashboard() {
     total_closed: 0,
     total_lot: 0,
     total_profit: 0,
+    first_received_at: null,
     last_balance: 0,
   });
   const [loading, setLoading] = useState(true);
@@ -236,6 +318,7 @@ export default function ReportDashboard() {
           total_closed: 0,
           total_lot: 0,
           total_profit: 0,
+          first_received_at: null,
           last_balance: 0,
         }
       );
@@ -250,8 +333,22 @@ export default function ReportDashboard() {
 
   useEffect(() => {
     loadReports();
-    const timer = setInterval(() => loadReports(true), 10000);
-    return () => clearInterval(timer);
+
+    // Data hanya diperbarui saat EA mengirim laporan (event dari server),
+    // bukan dengan polling interval.
+    const source = new EventSource('/api/events');
+    source.onmessage = (event) => {
+      try {
+        const message = JSON.parse(event.data);
+        if (message.type === 'report' || message.type === 'reset') {
+          loadReports(true);
+        }
+      } catch {
+        // Abaikan pesan yang bukan JSON.
+      }
+    };
+
+    return () => source.close();
   }, [loadReports]);
 
   useEffect(() => {
@@ -307,6 +404,7 @@ export default function ReportDashboard() {
         total_closed: 0,
         total_lot: 0,
         total_profit: 0,
+        first_received_at: null,
         last_balance: 0,
       });
       await loadReports(true);
@@ -351,13 +449,16 @@ export default function ReportDashboard() {
   const tableRows = useMemo(
     () =>
       reports.map((report) => {
-        // Baris pertama (laporan paling lama) tidak punya saldo sebelumnya,
-        // jadi keuntungannya dihitung dari Saldo - Modal (InpModal).
+        // Baris pertama (laporan paling lama) tidak punya saldo sebelumnya.
+        // Gunakan profit yang dihitung EA saat close (close_profit).
+        // Jika belum ada (laporan lama), fallback ke Saldo - Modal (InpModal).
         const profit =
           report.profit === null || report.profit === undefined
-            ? modal === null
-              ? null
-              : report.balance - modal
+            ? report.close_profit !== null && report.close_profit !== undefined
+              ? Number(report.close_profit)
+              : modal === null
+                ? null
+                : report.balance - modal
             : report.profit;
 
         return {
@@ -463,6 +564,13 @@ export default function ReportDashboard() {
       </header>
 
       {error ? <div className="error-banner">{error}</div> : null}
+
+      <LiveInfo
+        dataStartAt={
+          summary.first_received_at ||
+          reports[reports.length - 1]?.received_at
+        }
+      />
 
       <section className="cards">
         <article className="card">

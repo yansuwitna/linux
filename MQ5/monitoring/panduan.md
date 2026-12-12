@@ -184,12 +184,17 @@ Halaman utama `http://localhost:3000` menampilkan:
 - **Kartu ringkasan**: total laporan, total transaksi, total lot, **Total
   Keuntungan** (saldo terakhir − `InpModal`), **Keuntungan Nyata** (Total
   Keuntungan × `InpProfitMultiplier`), dan saldo terakhir
+- **Panel waktu real-time**: hari, tanggal, jam:menit:detik, dan **Waktu Data**
+  (waktu sekarang − waktu data baris No. 1 / data pertama, dalam format
+  hari/jam/menit/detik) yang diperbarui setiap detik
 - **Grafik saldo + batang keuntungan** setelah close all
 - **Grafik total lot & jumlah transaksi** per laporan
 - **Tabel laporan** lengkap dengan akun, simbol, saldo, keuntungan, dan keuntungan real.
   Kolom **Keuntungan** dihitung dari saldo laporan saat ini dikurangi saldo
   laporan sebelumnya. Khusus laporan paling lama (baris No. 1), keuntungannya
-  dihitung dari **saldo − `InpModal`** karena belum ada saldo sebelumnya.
+  memakai `close_profit` yang dihitung EA dari selisih saldo sebelum dan sesudah
+  close all; jika data lama belum punya `close_profit`, dipakai fallback
+  **saldo − `InpModal`**.
   **Keuntungan Real** = Keuntungan × `InpProfitMultiplier` (pengali keuntungan
   aktif di EA).
 - **Pagination tabel** dengan pilihan 10, 25, 50, atau 100 baris per halaman.
@@ -202,9 +207,10 @@ Halaman utama `http://localhost:3000` menampilkan:
 - **Hapus Semua Data**: mengosongkan database setelah mengetik `HAPUS` dan
   memasukkan kunci reset (`RESET_KEY` atau `API_KEY`).
 
-Halaman memperbarui data otomatis setiap 10 detik. Tombol **Muat Ulang** tersedia
-untuk memuat data secara manual. Tema **Gelap/Terang** dapat diganti lewat tombol
-di bagian atas halaman.
+Data diperbarui otomatis saat EA mengirim laporan melalui **Server-Sent Events
+(SSE)** — tanpa polling interval. Tombol **Muat Ulang** tersedia untuk memuat
+data secara manual. Tema **Gelap/Terang** dapat diganti lewat tombol di bagian
+atas halaman.
 
 ---
 
@@ -230,6 +236,7 @@ Contoh body:
   "magic": 20261207,
   "closed_count": 5,
   "total_lot": 0.31,
+  "close_profit": 250.75,
   "balance": 10250.75,
   "equity": 10250.75,
   "closed_at": "2026.12.11 18:30:00"

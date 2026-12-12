@@ -180,6 +180,46 @@ button {
   flex-shrink: 0;
 }
 
+.live-info {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.live-info-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 18px;
+  box-shadow: var(--shadow);
+}
+
+.live-info-label {
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  margin-bottom: 6px;
+}
+
+.live-info-value {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.live-info-value.clock-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--blue-text);
+}
+
+.live-info-sub {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -730,6 +770,10 @@ tfoot td {
   .cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .live-info {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 640px) {
@@ -738,6 +782,10 @@ tfoot td {
   }
 
   .cards {
+    grid-template-columns: 1fr;
+  }
+
+  .live-info {
     grid-template-columns: 1fr;
   }
 
