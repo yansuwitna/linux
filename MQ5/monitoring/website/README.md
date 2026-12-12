@@ -24,7 +24,12 @@ Tombol **Hapus Semua Data** tersedia di atas tabel. Sebelum menghapus, pengguna
 wajib mengetik `HAPUS` dan mengisi kunci reset (`RESET_KEY` atau `API_KEY`).
 
 Tabel dilengkapi **pagination** dengan pilihan jumlah baris per halaman
-(10, 25, 50, atau 100).
+(10, 25, 50, atau 100). Di bagian paling bawah tabel terdapat baris **Total
+Semua Transaksi** yang menjumlahkan seluruh data, bukan hanya baris pada
+halaman aktif.
+
+Grafik pertama menampilkan **saldo** (garis) sekaligus **keuntungan per
+laporan** (batang) dalam satu grafik.
 
 Panduan deploy ke VPS/hosting: **[PANDUAN-HOSTING.md](PANDUAN-HOSTING.md)**.
 

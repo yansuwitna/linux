@@ -336,6 +336,20 @@ tbody tr:hover {
   background: var(--hover);
 }
 
+tfoot td {
+  padding: 12px 14px;
+  background: var(--panel-2);
+  border-top: 2px solid var(--border);
+  white-space: nowrap;
+}
+
+.total-label {
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+}
+
 .num {
   font-variant-numeric: tabular-nums;
   text-align: right;

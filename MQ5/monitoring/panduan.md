@@ -184,7 +184,7 @@ Halaman utama `http://localhost:3000` menampilkan:
 - **Kartu ringkasan**: total laporan, total transaksi, total lot, **Total
   Keuntungan** (saldo terakhir − `InpModal`), **Keuntungan Nyata** (Total
   Keuntungan × `InpProfitMultiplier`), dan saldo terakhir
-- **Grafik saldo** setelah close all
+- **Grafik saldo + batang keuntungan** setelah close all
 - **Grafik total lot & jumlah transaksi** per laporan
 - **Tabel laporan** lengkap dengan akun, simbol, saldo, keuntungan, dan keuntungan real.
   Kolom **Keuntungan** dihitung dari saldo laporan saat ini dikurangi saldo
@@ -193,6 +193,8 @@ Halaman utama `http://localhost:3000` menampilkan:
   **Keuntungan Real** = Keuntungan × `InpProfitMultiplier` (pengali keuntungan
   aktif di EA).
 - **Pagination tabel** dengan pilihan 10, 25, 50, atau 100 baris per halaman.
+- **Baris total di bawah tabel** yang menjumlahkan seluruh transaksi (jumlah trx,
+  total lot, keuntungan, dan keuntungan real), bukan hanya halaman aktif.
 - **Informasi Input** di bawah tabel: menampilkan seluruh input EA beserta
   nilainya dari laporan terbaru (status ON/OFF, dan `InpWebsiteKey` disamarkan).
 - **Hapus Semua Data**: mengosongkan database setelah mengetik `HAPUS` dan

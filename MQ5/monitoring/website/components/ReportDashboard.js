@@ -4,31 +4,21 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   CartesianGrid,
+  Cell,
   ComposedChart,
   Legend,
   Line,
-  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 
-const moneyFormat = new Intl.NumberFormat('id-ID', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
 function formatNumber(value, maxDigits = 2) {
   if (value === null || value === undefined) return '-';
   return new Intl.NumberFormat('id-ID', {
     maximumFractionDigits: maxDigits,
   }).format(value);
-}
-
-function formatMoney(value) {
-  if (value === null || value === undefined) return '-';
-  return moneyFormat.format(value);
 }
 
 const integerFormat = new Intl.NumberFormat('id-ID', {
@@ -144,8 +134,10 @@ function ChartTooltip({ active, payload, label }) {
           <span style={{ color: item.color }}>{item.name}</span>
           <strong>
             {item.name === 'Saldo'
-              ? formatMoney(item.value)
-              : formatNumber(item.value, 2)}
+              ? formatInteger(item.value)
+              : item.name === 'Keuntungan'
+                ? formatSignedInteger(item.value)
+                : formatNumber(item.value, 2)}
           </strong>
         </div>
       ))}
@@ -325,18 +317,6 @@ export default function ReportDashboard() {
     }
   };
 
-  const chartData = useMemo(
-    () =>
-      [...reports].reverse().map((report, index) => ({
-        sequence: index + 1,
-        label: formatShortDate(report.received_at),
-        balance: report.balance,
-        total_lot: report.total_lot,
-        closed_count: report.closed_count,
-      })),
-    [reports]
-  );
-
   const chartAxisColor = theme === 'dark' ? '#93a4c3' : '#64748b';
   const chartGridColor = theme === 'dark' ? '#223354' : '#dbe4f0';
 
@@ -390,6 +370,19 @@ export default function ReportDashboard() {
         };
       }),
     [reports, profitMultiplier, modal]
+  );
+
+  const chartData = useMemo(
+    () =>
+      [...tableRows].reverse().map((report, index) => ({
+        sequence: index + 1,
+        label: formatShortDate(report.received_at),
+        balance: report.balance,
+        profit: report.profit || 0,
+        total_lot: report.total_lot,
+        closed_count: report.closed_count,
+      })),
+    [tableRows]
   );
 
   const totalPages = Math.max(1, Math.ceil(tableRows.length / pageSize));
@@ -518,9 +511,9 @@ export default function ReportDashboard() {
         ) : (
           <div className="chart-grid">
             <div className="chart-box">
-              <div className="chart-title">Saldo setelah close all</div>
+              <div className="chart-title">Saldo setelah close all &amp; keuntungan</div>
               <ResponsiveContainer width="100%" height={300}>
-                <LineChart data={chartData} margin={{ top: 8, right: 18, left: 4, bottom: 4 }}>
+                <ComposedChart data={chartData} margin={{ top: 8, right: 18, left: 4, bottom: 4 }}>
                   <CartesianGrid stroke={chartGridColor} strokeDasharray="4 6" vertical={false} />
                   <XAxis
                     dataKey="label"
@@ -530,6 +523,7 @@ export default function ReportDashboard() {
                     tickLine={false}
                   />
                   <YAxis
+                    yAxisId="left"
                     stroke={chartAxisColor}
                     tick={{ fontSize: 10 }}
                     tickLine={false}
@@ -537,8 +531,38 @@ export default function ReportDashboard() {
                     tickFormatter={(value) => formatNumber(value, 0)}
                     domain={['auto', 'auto']}
                   />
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    stroke={chartAxisColor}
+                    tick={{ fontSize: 10 }}
+                    tickLine={false}
+                    width={58}
+                    tickFormatter={(value) => formatNumber(value, 0)}
+                  />
                   <Tooltip content={<ChartTooltip />} />
+                  <Legend
+                    wrapperStyle={{ fontSize: 11, color: chartAxisColor }}
+                    formatter={(value) => (
+                      <span style={{ color: chartAxisColor }}>{value}</span>
+                    )}
+                  />
+                  <Bar
+                    yAxisId="right"
+                    dataKey="profit"
+                    name="Keuntungan"
+                    maxBarSize={26}
+                    radius={[4, 4, 0, 0]}
+                  >
+                    {chartData.map((entry, index) => (
+                      <Cell
+                        key={`profit-${index}`}
+                        fill={entry.profit >= 0 ? '#22c55e' : '#ef4444'}
+                      />
+                    ))}
+                  </Bar>
                   <Line
+                    yAxisId="left"
                     type="monotone"
                     dataKey="balance"
                     name="Saldo"
@@ -547,7 +571,7 @@ export default function ReportDashboard() {
                     dot={{ r: 3, fill: '#38bdf8' }}
                     activeDot={{ r: 5 }}
                   />
-                </LineChart>
+                </ComposedChart>
               </ResponsiveContainer>
             </div>
 
@@ -680,6 +704,28 @@ export default function ReportDashboard() {
                 ))
               )}
             </tbody>
+            {tableRows.length > 0 ? (
+              <tfoot>
+                <tr className="total-row">
+                  <td colSpan={4} className="total-label">
+                    Total Semua Transaksi
+                  </td>
+                  <td className="num strong">
+                    {formatNumber(summary.total_closed, 0)}
+                  </td>
+                  <td className="num strong">
+                    {formatNumber(summary.total_lot, 2)}
+                  </td>
+                  <td className="num muted">-</td>
+                  <td className={`num strong ${profitClass(totalProfit)}`}>
+                    {formatSignedInteger(totalProfit)}
+                  </td>
+                  <td className={`num strong ${profitClass(realProfit)}`}>
+                    {formatSignedInteger(realProfit)}
+                  </td>
+                </tr>
+              </tfoot>
+            ) : null}
           </table>
         </div>
 
