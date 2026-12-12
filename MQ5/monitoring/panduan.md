@@ -193,8 +193,10 @@ Halaman utama `http://localhost:3000` menampilkan:
   **Keuntungan Real** = Keuntungan × `InpProfitMultiplier` (pengali keuntungan
   aktif di EA).
 - **Pagination tabel** dengan pilihan 10, 25, 50, atau 100 baris per halaman.
-- **Baris total di bawah tabel** yang menjumlahkan seluruh transaksi (jumlah trx,
-  total lot, keuntungan, dan keuntungan real), bukan hanya halaman aktif.
+- **Baris total di bawah tabel** yang menjumlahkan nilai **Keuntungan** dan
+  **Keuntungan Real** dari seluruh baris tabel (semua halaman), bukan hanya
+  halaman aktif. Card **Total Keuntungan** tetap memakai rumus saldo terakhir −
+  `InpModal`.
 - **Informasi Input** di bawah tabel: menampilkan seluruh input EA beserta
   nilainya dari laporan terbaru (status ON/OFF, dan `InpWebsiteKey` disamarkan).
 - **Hapus Semua Data**: mengosongkan database setelah mengetik `HAPUS` dan

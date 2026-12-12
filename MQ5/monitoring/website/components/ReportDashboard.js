@@ -372,6 +372,22 @@ export default function ReportDashboard() {
     [reports, profitMultiplier, modal]
   );
 
+  const tableTotals = useMemo(
+    () =>
+      tableRows.reduce(
+        (totals, report) => ({
+          closed_count:
+            totals.closed_count + (Number(report.closed_count) || 0),
+          total_lot: totals.total_lot + (Number(report.total_lot) || 0),
+          profit: totals.profit + (Number(report.profit) || 0),
+          real_profit:
+            totals.real_profit + (Number(report.real_profit) || 0),
+        }),
+        { closed_count: 0, total_lot: 0, profit: 0, real_profit: 0 }
+      ),
+    [tableRows]
+  );
+
   const chartData = useMemo(
     () =>
       [...tableRows].reverse().map((report, index) => ({
@@ -711,17 +727,17 @@ export default function ReportDashboard() {
                     Total Semua Transaksi
                   </td>
                   <td className="num strong">
-                    {formatNumber(summary.total_closed, 0)}
+                    {formatNumber(tableTotals.closed_count, 0)}
                   </td>
                   <td className="num strong">
-                    {formatNumber(summary.total_lot, 2)}
+                    {formatNumber(tableTotals.total_lot, 2)}
                   </td>
                   <td className="num muted">-</td>
-                  <td className={`num strong ${profitClass(totalProfit)}`}>
-                    {formatSignedInteger(totalProfit)}
+                  <td className={`num strong ${profitClass(tableTotals.profit)}`}>
+                    {formatSignedInteger(tableTotals.profit)}
                   </td>
-                  <td className={`num strong ${profitClass(realProfit)}`}>
-                    {formatSignedInteger(realProfit)}
+                  <td className={`num strong ${profitClass(tableTotals.real_profit)}`}>
+                    {formatSignedInteger(tableTotals.real_profit)}
                   </td>
                 </tr>
               </tfoot>
