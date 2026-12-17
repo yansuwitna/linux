@@ -22,6 +22,7 @@ input int    InpSoundInterval = 3;             // Interval bunyi (detik)
 input color  InpBlinkColor    = clrDarkGreen;  // Warna kedip
 input bool   InpShowPanel     = false;         // Tampilkan Panel Info Grafik
 input bool   InpShowComma     = false;         // Tampilkan koma pemisah ribuan (true = Ya, false = Tidak)
+input bool   InpShowDecimals  = true;          // Tampilkan 2 digit di belakang koma (true = Ya, false = Tidak)
 input int    InpX             = 200;           // Posisi X panel
 input int    InpY             = 25;            // Posisi Y panel
 input bool   InpFlashTaskbar  = false;         // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
@@ -254,7 +255,7 @@ void CreatePanel()
       CreateButton("Buy_"  + IntegerToString(i), bx,      InpY + i * 28, 87, 24, "BUY "  + lt, clrRoyalBlue);
       CreateButton("Sell_" + IntegerToString(i), bx + 93, InpY + i * 28, 87, 24, "SELL " + lt, clrCrimson);
       string tp = Fmt(InpAutoCloseProfit * (i + 1));
-      CreateButton("TP_" + IntegerToString(i), bx + 186, InpY + i * 28, 104, 24, "TP " + StringSubstr(tp, 0, StringLen(tp) - 3), clrDimGray);
+      CreateButton("TP_" + IntegerToString(i), bx + 186, InpY + i * 28, 104, 24, "TP " + tp, clrDimGray);
    }
 
    // Header & tombol kontrol di bagian atas
@@ -410,7 +411,7 @@ void CheckAutoTrade()
    double curPrice = (sig == 1) ? ask : bid;
    int sameCount   = 0;
    double lastPrice = 0;
-   datetime lastTime = 0;
+   ulong  lastTimeMsc = 0;
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
@@ -419,18 +420,28 @@ void CheckAutoTrade()
       if(InpFilterMagic && (ulong)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
       if(PositionGetInteger(POSITION_TYPE) != targetType) return;
       sameCount++;
-      datetime openTime = (datetime)PositionGetInteger(POSITION_TIME);
-      if(openTime >= lastTime)
+      // Patokan grid = transaksi searah yang paling akhir dibuka.
+      // Pakai resolusi milidetik agar tidak tertukar jika ada transaksi
+      // lain yang terbuka pada detik yang sama.
+      ulong openTimeMsc = (ulong)PositionGetInteger(POSITION_TIME_MSC);
+      if(sameCount == 1 || openTimeMsc >= lastTimeMsc)
       {
-         lastTime  = openTime;
-         lastPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+         lastTimeMsc = openTimeMsc;
+         lastPrice   = PositionGetDouble(POSITION_PRICE_OPEN);
       }
    }
 
-   // Jarak diukur dari transaksi terakhir yang searah.
+   // Grid satu arah: transaksi berikutnya hanya dibuka saat harga
+   // bergerak MELAWAN posisi yang sudah ada sejauh jarak grid dari
+   // transaksi terakhir (BUY: harga turun, SELL: harga naik).
+   // Gerakan searah keuntungan tidak membuka transaksi baru; posisi
+   // dibiarkan menunggu target auto close tercapai.
    double minDist = GridDistancePoints(sameCount) * _Point;
-   if(sameCount > 0 && minDist > 0 && MathAbs(curPrice - lastPrice) < minDist)
-      return;
+   if(sameCount > 0 && minDist > 0)
+   {
+      if(sig == 1  && curPrice > lastPrice - minDist) return;
+      if(sig == -1 && curPrice < lastPrice + minDist) return;
+   }
 
    int same    = MathMax(1, InpMartingaleSame);
    int maxLvl  = (MathMax(1, InpMaxMartingale) - 1) * same;
@@ -652,12 +663,14 @@ void SetText(string name, string text, color clr = clrNONE)
 
 color PLColor(double v) { return v > 0 ? clrLime : (v < 0 ? clrRed : clrWhite); }
 
-string Fmt(double v) // 1234567.891 -> 1,234,567.89 (koma hanya jika InpShowComma = Ya)
+string Fmt(double v) // 1234567.891 -> 1,234,567.89 (koma hanya jika InpShowComma = Ya, desimal hanya jika InpShowDecimals = Ya)
 {
-   if(!InpShowComma) return DoubleToString(v, 2);
-   string s   = DoubleToString(MathAbs(v), 2);
+   int digits = InpShowDecimals ? 2 : 0;
+   if(!InpShowComma) return DoubleToString(v, digits);
+   string s   = DoubleToString(MathAbs(v), digits);
    int    dot = StringFind(s, ".");
-   string ip  = StringSubstr(s, 0, dot), dp = StringSubstr(s, dot);
+   string ip  = (dot >= 0) ? StringSubstr(s, 0, dot) : s;
+   string dp  = (dot >= 0) ? StringSubstr(s, dot) : "";
    string out = "";
    int n = StringLen(ip);
    for(int i = 0; i < n; i++)
@@ -885,9 +898,9 @@ void UpdatePanel()
       ChartRedraw();
       return;
    }
-   SetText("BuyLot",  "Lot Buy   : " + Fmt(bl));
+   SetText("BuyLot",  "Lot Buy   : " + DoubleToString(bl, 2));
    SetText("BuyPL",   "P/L Buy   : " + Fmt(bp), PLColor(bp));
-   SetText("SellLot", "Lot Sell  : " + Fmt(sl));
+   SetText("SellLot", "Lot Sell  : " + DoubleToString(sl, 2));
    SetText("SellPL",  "P/L Sell  : " + Fmt(sp), PLColor(sp));
    UpdateOpenPositions();
    UpdateAnalysis();
@@ -945,6 +958,7 @@ string BuildInputsJson()
    s += "\"InpBlinkColor\":\""       + ColorToString(InpBlinkColor, true) + "\",";
    s += "\"InpShowPanel\":\""        + (InpShowPanel ? "true" : "false") + "\",";
    s += "\"InpShowComma\":\""        + (InpShowComma ? "true" : "false") + "\",";
+   s += "\"InpShowDecimals\":\""     + (InpShowDecimals ? "true" : "false") + "\",";
    s += "\"InpX\":\""                + IntegerToString(InpX) + "\",";
    s += "\"InpY\":\""                + IntegerToString(InpY) + "\",";
    s += "\"InpLot\":\""              + DoubleToString(InpLot, 2) + "\",";
