@@ -7,7 +7,7 @@ set -Eeuo pipefail
 #
 # User       : pesan
 # Desktop    : LXDE
-# Auth VNC   : VNCAuth (/home/pesan/.config/tigervnc/passwd)
+# Auth VNC   : VNCAuth (-rfbauth ~/.config/tigervnc/passwd)
 # VNC        : 127.0.0.1:5901
 # noVNC      : 6081 (arahkan Cloudflare Tunnel ke port ini)
 #
@@ -206,6 +206,7 @@ usermod -aG sudo "$USER_NAME"
 
 USER_UID="$(id -u "$USER_NAME")"
 mkdir -p "${HOME_DIR}/.config/tigervnc" "${HOME_DIR}/.local/share/applications"
+ln -sfn "${HOME_DIR}/.config/tigervnc" "${HOME_DIR}/.vnc"
 mkdir -p "/run/user/${USER_UID}"
 chown -R "${USER_NAME}:${USER_NAME}" "$HOME_DIR" "/run/user/${USER_UID}"
 chmod 700 "$HOME_DIR" "/run/user/${USER_UID}"
@@ -217,7 +218,7 @@ chmod 700 "$HOME_DIR" "/run/user/${USER_UID}"
 echo
 echo "[6/9] Mengonfigurasi TigerVNC (VNCAuth), LXDE, dan Chrome..."
 
-# Buat file password VNC
+# Buat file password VNC (minimal 6 karakter, dipotong/diisi sesuai aturan RFB)
 printf '%s\n' "$PASSWORD1" | vncpasswd -f \
     > "${HOME_DIR}/.config/tigervnc/passwd"
 chmod 600 "${HOME_DIR}/.config/tigervnc/passwd"
@@ -230,7 +231,7 @@ depth=24
 localhost=yes
 alwaysshared=yes
 SecurityTypes=VNCAuth
-PasswordFile=${HOME_DIR}/.config/tigervnc/passwd
+rfbauth=${HOME_DIR}/.config/tigervnc/passwd
 EOF
 chmod 600 "${HOME_DIR}/.config/tigervnc/config"
 
@@ -348,7 +349,7 @@ Environment=USER=${USER_NAME}
 Environment=XDG_RUNTIME_DIR=/run/user/${USER_UID}
 
 ExecStartPre=/bin/sh -c 'mkdir -p /run/user/${USER_UID} && chown ${USER_NAME}:${USER_NAME} /run/user/${USER_UID} && chmod 700 /run/user/${USER_UID} && /usr/bin/vncserver -kill ${VNC_DISPLAY} >/dev/null 2>&1 || true'
-ExecStart=/usr/bin/vncserver ${VNC_DISPLAY} -fg -localhost yes -geometry 1366x768 -depth 24
+ExecStart=/usr/bin/vncserver ${VNC_DISPLAY} -fg -localhost yes -SecurityTypes VNCAuth -rfbauth ${HOME_DIR}/.config/tigervnc/passwd -geometry 1366x768 -depth 24
 ExecStop=-/usr/bin/vncserver -kill ${VNC_DISPLAY}
 
 Restart=on-failure
@@ -429,7 +430,7 @@ fi
 
 echo
 echo "=================================================="
-echo " INSTALASI BERHASIL (VNCAuth + CLOUDFLARE TUNNEL)"
+echo " INSTALASI BERHASIL (VNCAuth AKTIF)"
 echo "=================================================="
 echo
 echo "User Linux / VNC : ${USER_NAME}"
