@@ -2,17 +2,18 @@
 set -Eeuo pipefail
 
 # ==========================================================
-# RESET TOTAL + LXDE + TIGERVNC + NOVNC + CHROME (DOMAIN CF)
-# Debian LXC
+# RESET TOTAL + LXDE + TIGERVNC (VNCAuth) + NOVNC + CHROME
+# Debian LXC - Siap untuk Domain Cloudflare Tunnel
 #
 # User       : pesan
 # Desktop    : LXDE
+# Auth VNC   : VNCAuth (/home/pesan/.config/tigervnc/passwd)
 # VNC        : 127.0.0.1:5901
-# noVNC      : 6081 (diarahkan ke domain via Cloudflare)
+# noVNC      : 6081 (arahkan Cloudflare Tunnel ke port ini)
 #
 # Jalankan:
-# chmod +x pesan-lxc-vnc-domain.sh
-# ./pesan-lxc-vnc-domain.sh
+# chmod +x pesan-lxc-vnc-vncauth-cf.sh
+# ./pesan-lxc-vnc-vncauth-cf.sh
 # ==========================================================
 
 USER_NAME="pesan"
@@ -52,7 +53,7 @@ exit "$EXIT_CODE"
 
 if [[ "$EUID" -ne 0 ]]; then
     echo "Jalankan sebagai root:"
-    echo "bash pesan-lxc-vnc-domain.sh"
+    echo "bash pesan-lxc-vnc-vncauth-cf.sh"
     exit 1
 fi
 
@@ -67,18 +68,18 @@ if ! exec 3<>/dev/tty; then
 fi
 
 # ----------------------------------------------------------
-# HEADER & INPUT PASSWORD AKUN LINUX
+# HEADER & INPUT PASSWORD
 # ----------------------------------------------------------
 
 echo
 echo "=================================================="
-echo " RESET TOTAL LXDE + TIGERVNC + NOVNC + CHROME"
+echo " RESET TOTAL LXDE + TIGERVNC (VNCAuth) + NOVNC + CHROME"
 echo "=================================================="
 echo
 ip -brief address || true
 echo
 
-echo "Masukkan password baru untuk akun Linux '${USER_NAME}'."
+echo "Masukkan password baru untuk akun Linux '${USER_NAME}' dan VNC."
 echo "Minimal 6 karakter."
 echo
 
@@ -203,8 +204,6 @@ useradd --create-home --shell /bin/bash "$USER_NAME"
 printf '%s:%s\n' "$USER_NAME" "$PASSWORD1" | chpasswd
 usermod -aG sudo "$USER_NAME"
 
-unset PASSWORD1 PASSWORD2
-
 USER_UID="$(id -u "$USER_NAME")"
 mkdir -p "${HOME_DIR}/.config/tigervnc" "${HOME_DIR}/.local/share/applications"
 mkdir -p "/run/user/${USER_UID}"
@@ -212,18 +211,26 @@ chown -R "${USER_NAME}:${USER_NAME}" "$HOME_DIR" "/run/user/${USER_UID}"
 chmod 700 "$HOME_DIR" "/run/user/${USER_UID}"
 
 # ----------------------------------------------------------
-# [6/9] KONFIGURASI TIGERVNC, LXDE & CHROME
+# [6/9] KONFIGURASI TIGERVNC (VNCAuth), LXDE & CHROME
 # ----------------------------------------------------------
 
 echo
-echo "[6/9] Mengonfigurasi TigerVNC, LXDE, dan Chrome..."
+echo "[6/9] Mengonfigurasi TigerVNC (VNCAuth), LXDE, dan Chrome..."
 
-cat > "${HOME_DIR}/.config/tigervnc/config" <<'EOF'
+# Buat file password VNC
+printf '%s\n' "$PASSWORD1" | vncpasswd -f \
+    > "${HOME_DIR}/.config/tigervnc/passwd"
+chmod 600 "${HOME_DIR}/.config/tigervnc/passwd"
+
+unset PASSWORD1 PASSWORD2
+
+cat > "${HOME_DIR}/.config/tigervnc/config" <<EOF
 geometry=1366x768
 depth=24
 localhost=yes
 alwaysshared=yes
-SecurityTypes=None
+SecurityTypes=VNCAuth
+PasswordFile=${HOME_DIR}/.config/tigervnc/passwd
 EOF
 chmod 600 "${HOME_DIR}/.config/tigervnc/config"
 
@@ -341,7 +348,7 @@ Environment=USER=${USER_NAME}
 Environment=XDG_RUNTIME_DIR=/run/user/${USER_UID}
 
 ExecStartPre=/bin/sh -c 'mkdir -p /run/user/${USER_UID} && chown ${USER_NAME}:${USER_NAME} /run/user/${USER_UID} && chmod 700 /run/user/${USER_UID} && /usr/bin/vncserver -kill ${VNC_DISPLAY} >/dev/null 2>&1 || true'
-ExecStart=/usr/bin/vncserver ${VNC_DISPLAY} -fg -localhost yes -SecurityTypes None -geometry 1366x768 -depth 24
+ExecStart=/usr/bin/vncserver ${VNC_DISPLAY} -fg -localhost yes -geometry 1366x768 -depth 24
 ExecStop=-/usr/bin/vncserver -kill ${VNC_DISPLAY}
 
 Restart=on-failure
@@ -422,11 +429,12 @@ fi
 
 echo
 echo "=================================================="
-echo " INSTALASI BERHASIL"
+echo " INSTALASI BERHASIL (VNCAuth + CLOUDFLARE TUNNEL)"
 echo "=================================================="
 echo
-echo "Port noVNC aktif di : ${NOVNC_BIND}:${NOVNC_PORT}"
-echo "Arahkan domain Cloudflare ke port ${NOVNC_PORT} LXC ini."
+echo "User Linux / VNC : ${USER_NAME}"
+echo "Port noVNC aktif : ${NOVNC_BIND}:${NOVNC_PORT}"
+echo "Ingress CF Tunnel: http://<IP-LXC>:${NOVNC_PORT}"
 echo
 echo "Status layanan:"
 systemctl is-active vncserver-pesan.service novnc-pesan.service
