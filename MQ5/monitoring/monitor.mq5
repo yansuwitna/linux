@@ -518,13 +518,63 @@ datetime EarliestPositionTime()
    return earliest;
 }
 
+// Transaksi pertama grup: waktu buka paling awal (seri: tiket terkecil).
+bool GetFirstPosition(datetime &openTime, long &posType, double &openPrice, string &symbol)
+{
+   openTime = 0; posType = -1; openPrice = 0; symbol = "";
+   ulong bestTicket = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || !PosMatch()) continue;
+      datetime t = (datetime)PositionGetInteger(POSITION_TIME);
+      if(openTime == 0 || t < openTime || (t == openTime && ticket < bestTicket))
+      {
+         openTime   = t;
+         bestTicket = ticket;
+         posType    = PositionGetInteger(POSITION_TYPE);
+         openPrice  = PositionGetDouble(POSITION_PRICE_OPEN);
+         symbol     = PositionGetString(POSITION_SYMBOL);
+      }
+   }
+   return openTime > 0;
+}
+
+// Jarak poin ke arah berlawanan dari harga buka transaksi pertama.
+// BUY diukur dari Bid turun, SELL diukur dari Ask naik (harga keluar posisi).
+void UpdateAdverseDistance()
+{
+   if(g_firstSymbol == "" || g_firstPrice <= 0) return;
+   double point = SymbolInfoDouble(g_firstSymbol, SYMBOL_POINT);
+   if(point <= 0) return;
+
+   double adverse = 0;
+   if(g_firstType == POSITION_TYPE_BUY)
+   {
+      double bid = SymbolInfoDouble(g_firstSymbol, SYMBOL_BID);
+      if(bid > 0) adverse = g_firstPrice - bid;
+   }
+   else if(g_firstType == POSITION_TYPE_SELL)
+   {
+      double ask = SymbolInfoDouble(g_firstSymbol, SYMBOL_ASK);
+      if(ask > 0) adverse = ask - g_firstPrice;
+   }
+   if(adverse <= 0) return;
+   double points = adverse / point;
+   if(points > g_maxAdversePoints) g_maxAdversePoints = points;
+}
+
 void ResetGroupStats()
 {
-   g_groupActive   = false;
-   g_groupStart    = 0;
-   g_maxLoss       = 0;
-   g_marginUsed    = 0;
-   g_maxMarginUsed = 0;
+   g_groupActive      = false;
+   g_groupStart       = 0;
+   g_maxLoss          = 0;
+   g_marginUsed       = 0;
+   g_maxMarginUsed    = 0;
+   g_firstType        = -1;
+   g_firstPrice       = 0;
+   g_firstSymbol      = "";
+   g_maxAdversePoints = 0;
 }
 
 // Perbarui statistik grup transaksi berjalan. Grup baru dimulai dari
@@ -537,12 +587,29 @@ void RefreshGroupStats(int count, double totalPL)
    if(!g_groupActive)
    {
       g_groupActive = true;
-      g_groupStart  = EarliestPositionTime();
       g_maxLoss     = MathMin(0.0, totalPL);
+      datetime firstTime; long firstType; double firstPrice; string firstSymbol;
+      if(GetFirstPosition(firstTime, firstType, firstPrice, firstSymbol))
+      {
+         g_groupStart  = firstTime;
+         g_firstType   = firstType;
+         g_firstPrice  = firstPrice;
+         g_firstSymbol = firstSymbol;
+      }
+      else
+         g_groupStart = EarliestPositionTime();
    }
    if(totalPL < g_maxLoss) g_maxLoss = totalPL;
    g_marginUsed = CalcMarginUsed();
    if(g_marginUsed > g_maxMarginUsed) g_maxMarginUsed = g_marginUsed;
+   UpdateAdverseDistance();
+}
+
+string FmtPoints(double v)
+{
+   string s = Fmt(MathRound(v));
+   int dot = StringFind(s, ".");
+   return dot > 0 ? StringSubstr(s, 0, dot) : s;
 }
 
 string FormatElapsed(long seconds)
@@ -783,6 +850,14 @@ void UpdatePanel()
       SetText("MarginUsed", "Margin Pakai : " + Fmt(g_marginUsed) + " " + cur);
       SetText("MaxLoss",    "Rugi Terbesar: " + Fmt(g_maxLoss) + " " + cur,
               g_maxLoss < 0 ? clrRed : clrWhite);
+      string dirText = "-";
+      color  dirColor = clrWhite;
+      if(bl > 0 && sl > 0)      { dirText = "BUY & SELL"; dirColor = clrGold; }
+      else if(bl > 0)           { dirText = "BUY";        dirColor = clrDodgerBlue; }
+      else if(sl > 0)           { dirText = "SELL";       dirColor = clrTomato; }
+      SetText("Direction",  "Arah Trx     : " + dirText, dirColor);
+      SetText("MaxAdverse", "Jarak Lawan Max: " + FmtPoints(g_maxAdversePoints) + " poin",
+              g_maxAdversePoints > 0 ? clrRed : clrWhite);
       ChartRedraw();
       return;
    }
