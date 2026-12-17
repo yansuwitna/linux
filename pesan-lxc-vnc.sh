@@ -194,7 +194,8 @@ apt-get install --no-install-recommends -y \
     haveged \
     psmisc \
     fonts-liberation \
-    xdg-utils
+    xdg-utils \
+    desktop-file-utils
 
 ARCH="$(dpkg --print-architecture)"
 if [[ "$ARCH" != "amd64" ]]; then
@@ -315,7 +316,36 @@ EOF
 
 chmod 755 "${HOME_DIR}/.config/tigervnc/xstartup"
 
-# Helper peluncur Chrome ramah LXC/VNC jika diperlukan.
+# Override entry .desktop Chrome untuk user agar otomatis memakai flag LXC/VNC.
+mkdir -p "${HOME_DIR}/.local/share/applications"
+
+cat > "${HOME_DIR}/.local/share/applications/google-chrome.desktop" <<'EOF'
+[Desktop Entry]
+Version=1.0
+Name=Google Chrome
+GenericName=Web Browser
+Comment=Access the Internet (LXC/VNC Safe Mode)
+Exec=/usr/bin/google-chrome-stable --disable-gpu --disable-dev-shm-usage %U
+StartupNotify=true
+Terminal=false
+Icon=google-chrome
+Type=Application
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;application/xml;application/rss+xml;application/rdf+xml;image/gif;image/jpeg;image/png;x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/ftp;x-scheme-handler/chrome;video/webm;image/webp;
+Actions=new-window;new-private-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/google-chrome-stable --disable-gpu --disable-dev-shm-usage %U
+
+[Desktop Action new-private-window]
+Name=New Incognito Window
+Exec=/usr/bin/google-chrome-stable --disable-gpu --disable-dev-shm-usage --incognito %U
+EOF
+
+chmod 644 "${HOME_DIR}/.local/share/applications/google-chrome.desktop"
+
+# Helper peluncur Chrome ramah LXC/VNC jika diperlukan dari terminal.
 cat > "${HOME_DIR}/chrome-lxc.sh" <<'EOF'
 #!/usr/bin/env bash
 exec google-chrome \
@@ -328,6 +358,10 @@ EOF
 chmod 755 "${HOME_DIR}/chrome-lxc.sh"
 
 chown -R "${USER_NAME}:${USER_NAME}" "$HOME_DIR"
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    su - "$USER_NAME" -c "update-desktop-database '${HOME_DIR}/.local/share/applications' >/dev/null 2>&1 || true"
+fi
 
 # Hapus password dari variabel.
 unset PASSWORD1 PASSWORD2
@@ -466,7 +500,7 @@ if [[ "$NOVNC_READY" -ne 1 ]]; then
     echo
     echo "[ERROR] noVNC gagal membuka port ${NOVNC_PORT}."
     systemctl status novnc-pesan.service --no-pager || true
-    journalctl -u novnc-pesan.service -n 40 --no-pager || true
+    journalctl -u novncserver-pesan.service -n 40 --no-pager || true
     exit 1
 fi
 
