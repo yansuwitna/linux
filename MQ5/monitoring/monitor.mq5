@@ -99,6 +99,10 @@ bool     g_groupActive    = false;
 double   g_maxLoss        = 0;    // P/L terendah grup berjalan (<= 0)
 double   g_marginUsed     = 0;    // Margin terpakai grup berjalan saat ini
 double   g_maxMarginUsed  = 0;    // Margin terbesar terpakai selama grup berjalan
+long     g_firstType      = -1;   // Arah transaksi pertama grup (POSITION_TYPE_BUY/SELL)
+double   g_firstPrice     = 0;    // Harga buka transaksi pertama grup
+string   g_firstSymbol    = "";   // Simbol transaksi pertama grup
+double   g_maxAdversePoints = 0;  // Jarak poin berlawanan tertinggi dari transaksi pertama
 
 double LotForLevel(int idx) // idx transaksi (0..): lot sama diulang InpMartingaleSame kali
 {
@@ -219,7 +223,7 @@ void CreatePanel()
    ObjectSetInteger(0, bg, OBJPROP_XDISTANCE, InpX - 5);
    ObjectSetInteger(0, bg, OBJPROP_YDISTANCE, InpY - 5);
    ObjectSetInteger(0, bg, OBJPROP_XSIZE, InpShowPanel ? 1220 : 320);
-   ObjectSetInteger(0, bg, OBJPROP_YSIZE, InpShowPanel ? 530  : 152);
+   ObjectSetInteger(0, bg, OBJPROP_YSIZE, InpShowPanel ? 530  : 192);
    ObjectSetInteger(0, bg, OBJPROP_BGCOLOR, C'25,25,35');
    ObjectSetInteger(0, bg, OBJPROP_BORDER_TYPE, BORDER_FLAT);
    ObjectSetInteger(0, bg, OBJPROP_COLOR, clrGray);
@@ -235,6 +239,8 @@ void CreatePanel()
       CreateLabel("ChartTime",  InpX, InpY + dy * 4, "", clrSilver, 9);
       CreateLabel("MarginUsed", InpX, InpY + dy * 5, "", clrWhite, 9);
       CreateLabel("MaxLoss",    InpX, InpY + dy * 6, "", clrWhite, 9);
+      CreateLabel("Direction",  InpX, InpY + dy * 7, "", clrWhite, 9);
+      CreateLabel("MaxAdverse", InpX, InpY + dy * 8, "", clrWhite, 9);
       return;
    }
 
