@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 # ==========================================================
-# RESET TOTAL + INSTALASI LXDE + TIGERVNC + NOVNC
+# RESET TOTAL + INSTALASI LXDE + TIGERVNC + NOVNC + CHROME
 # Debian LXC
 #
 # User       : pesan
@@ -22,12 +22,16 @@ VNC_PORT="5901"
 NOVNC_PORT="6081"
 VNC_DISPLAY=":1"
 
+CHROME_DEB="/tmp/google-chrome-stable_current_amd64.deb"
+CHROME_URL="https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"
+
 # ----------------------------------------------------------
 # ERROR & CLEANUP HANDLER
 # ----------------------------------------------------------
 
 cleanup_fd() {
     exec 3>&- 2>/dev/null || true
+    rm -f "$CHROME_DEB" 2>/dev/null || true
 }
 
 trap '
@@ -74,7 +78,7 @@ fi
 
 echo
 echo "=================================================="
-echo " RESET TOTAL LXDE + TIGERVNC + NOVNC"
+echo " RESET TOTAL LXDE + TIGERVNC + NOVNC + CHROME"
 echo "=================================================="
 echo
 echo "Informasi jaringan:"
@@ -86,6 +90,7 @@ echo "User       : ${USER_NAME}"
 echo "Desktop    : LXDE"
 echo "VNC Port   : ${VNC_PORT} (${VNC_DISPLAY})"
 echo "noVNC Port : ${NOVNC_PORT}"
+echo "Browser    : Google Chrome"
 echo
 
 # ----------------------------------------------------------
@@ -170,7 +175,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 
 echo
-echo "[2/9] Menginstal paket kebutuhan..."
+echo "[2/9] Menginstal paket kebutuhan dan Google Chrome..."
 
 apt-get install --no-install-recommends -y \
     sudo \
@@ -187,7 +192,20 @@ apt-get install --no-install-recommends -y \
     novnc \
     websockify \
     haveged \
-    psmisc
+    psmisc \
+    fonts-liberation \
+    xdg-utils
+
+ARCH="$(dpkg --print-architecture)"
+if [[ "$ARCH" != "amd64" ]]; then
+    echo "[ERROR] Google Chrome resmi hanya mendukung amd64 (arsitektur saat ini: ${ARCH})."
+    exit 1
+fi
+
+rm -f "$CHROME_DEB"
+wget -q --show-progress -O "$CHROME_DEB" "$CHROME_URL"
+apt-get install -y "$CHROME_DEB"
+rm -f "$CHROME_DEB"
 
 # ----------------------------------------------------------
 # [3/9] STOP SERVICE LAMA
@@ -255,7 +273,7 @@ chown -R "${USER_NAME}:${USER_NAME}" "$HOME_DIR"
 chmod 700 "$HOME_DIR"
 
 # ----------------------------------------------------------
-# [6/9] KONFIGURASI TIGERVNC & ANTI-IDLE LXDE
+# [6/9] KONFIGURASI TIGERVNC, ANTI-IDLE LXDE & CHROME
 # ----------------------------------------------------------
 
 echo
@@ -296,6 +314,18 @@ exec dbus-launch --exit-with-session startlxde
 EOF
 
 chmod 755 "${HOME_DIR}/.config/tigervnc/xstartup"
+
+# Helper peluncur Chrome ramah LXC/VNC jika diperlukan.
+cat > "${HOME_DIR}/chrome-lxc.sh" <<'EOF'
+#!/usr/bin/env bash
+exec google-chrome \
+    --disable-gpu \
+    --disable-dev-shm-usage \
+    --no-sandbox \
+    "$@"
+EOF
+
+chmod 755 "${HOME_DIR}/chrome-lxc.sh"
 
 chown -R "${USER_NAME}:${USER_NAME}" "$HOME_DIR"
 
@@ -436,7 +466,7 @@ if [[ "$NOVNC_READY" -ne 1 ]]; then
     echo
     echo "[ERROR] noVNC gagal membuka port ${NOVNC_PORT}."
     systemctl status novnc-pesan.service --no-pager || true
-    journalctl -u novncserver-pesan.service -n 40 --no-pager || true
+    journalctl -u novnc-pesan.service -n 40 --no-pager || true
     exit 1
 fi
 
@@ -451,6 +481,7 @@ echo "=================================================="
 echo
 echo "User Linux : ${USER_NAME}"
 echo "Desktop    : LXDE"
+echo "Browser    : Google Chrome"
 echo "VNC Port   : ${VNC_PORT}"
 echo "noVNC Port : ${NOVNC_PORT}"
 echo
