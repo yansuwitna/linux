@@ -1,4 +1,3 @@
-```bash
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
@@ -448,4 +447,3 @@ echo " RESET DAN INSTALASI SELESAI"
 echo "=================================================="
 
 exec 3>&-
-```
