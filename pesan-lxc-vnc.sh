@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 # ==========================================================
 # RESET TOTAL + INSTALASI LXDE + TIGERVNC + NOVNC + CHROME
-# Debian LXC
+# Debian LXC (Reboot-Safe)
 #
 # User       : pesan
 # Desktop    : LXDE
@@ -11,8 +11,8 @@ set -Eeuo pipefail
 # noVNC      : 6081
 #
 # Jalankan:
-# chmod +x pesan-lxc-vnc.sh
-# ./pesan-lxc-vnc.sh
+# chmod +x script.sh
+# ./script.sh
 # ==========================================================
 
 USER_NAME="pesan"
@@ -51,7 +51,7 @@ exit "$EXIT_CODE"
 
 if [[ "$EUID" -ne 0 ]]; then
     echo "Jalankan sebagai root:"
-    echo "bash pesan-lxc-vnc.sh"
+    echo "bash script.sh"
     exit 1
 fi
 
@@ -65,8 +65,6 @@ if [[ ! -c /dev/tty ]]; then
     exit 1
 fi
 
-# Buka terminal khusus untuk seluruh input pengguna.
-# Tidak bergantung pada stdin script.
 if ! exec 3<>/dev/tty; then
     echo "[ERROR] Tidak dapat membuka /dev/tty."
     exit 1
@@ -218,13 +216,11 @@ echo "[3/9] Menghentikan service lama..."
 systemctl disable --now novnc-pesan.service 2>/dev/null || true
 systemctl disable --now vncserver-pesan.service 2>/dev/null || true
 
-# Hentikan proses milik user lama.
 if id "$USER_NAME" >/dev/null 2>&1; then
     loginctl terminate-user "$USER_NAME" 2>/dev/null || true
     pkill -KILL -u "$USER_NAME" 2>/dev/null || true
 fi
 
-# Hentikan proses yang menggunakan port khusus ini.
 fuser -k "${VNC_PORT}/tcp" 2>/dev/null || true
 fuser -k "${NOVNC_PORT}/tcp" 2>/dev/null || true
 
@@ -243,20 +239,16 @@ rm -f /etc/systemd/system/novnc-pesan.service
 systemctl daemon-reload
 systemctl reset-failed 2>/dev/null || true
 
-# Hapus akun lama beserta home directory.
 if id "$USER_NAME" >/dev/null 2>&1; then
     userdel -r -f "$USER_NAME"
 fi
 
-# Pastikan sisa direktori terhapus.
 rm -rf "$HOME_DIR"
-
-# Bersihkan display X lama.
 rm -f /tmp/.X1-lock
 rm -f /tmp/.X11-unix/X1
 
 # ----------------------------------------------------------
-# [5/9] MEMBUAT USER BARU
+# [5/9] MEMBUAT USER BARU & RUNTIME DIR
 # ----------------------------------------------------------
 
 echo
@@ -268,10 +260,11 @@ printf '%s:%s\n' "$USER_NAME" "$PASSWORD1" | chpasswd
 
 usermod -aG sudo "$USER_NAME"
 
+USER_UID="$(id -u "$USER_NAME")"
 mkdir -p "${HOME_DIR}/.config/tigervnc"
-
-chown -R "${USER_NAME}:${USER_NAME}" "$HOME_DIR"
-chmod 700 "$HOME_DIR"
+mkdir -p "/run/user/${USER_UID}"
+chown -R "${USER_NAME}:${USER_NAME}" "$HOME_DIR" "/run/user/${USER_UID}"
+chmod 700 "$HOME_DIR" "/run/user/${USER_UID}"
 
 # ----------------------------------------------------------
 # [6/9] KONFIGURASI TIGERVNC, ANTI-IDLE LXDE & CHROME
@@ -280,13 +273,11 @@ chmod 700 "$HOME_DIR"
 echo
 echo "[6/9] Membuat konfigurasi TigerVNC..."
 
-# Membuat password VNC.
 printf '%s\n' "$PASSWORD1" | vncpasswd -f \
     > "${HOME_DIR}/.config/tigervnc/passwd"
 
 chmod 600 "${HOME_DIR}/.config/tigervnc/passwd"
 
-# Konfigurasi default TigerVNC (izinkan resize dinamis).
 cat > "${HOME_DIR}/.config/tigervnc/config" <<'EOF'
 geometry=1366x768
 depth=24
@@ -296,7 +287,6 @@ EOF
 
 chmod 600 "${HOME_DIR}/.config/tigervnc/config"
 
-# Membuat startup LXDE: matikan blank/DPMS agar sesi tidak mati sendiri.
 cat > "${HOME_DIR}/.config/tigervnc/xstartup" <<'EOF'
 #!/bin/sh
 
@@ -304,6 +294,18 @@ unset SESSION_MANAGER
 unset DBUS_SESSION_BUS_ADDRESS
 
 export XKL_XMODMAP_DISABLE=1
+
+if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
+    UID_VAL="$(id -u)"
+    export XDG_RUNTIME_DIR="/run/user/${UID_VAL}"
+    mkdir -p "$XDG_RUNTIME_DIR"
+    chmod 700 "$XDG_RUNTIME_DIR"
+fi
+
+# Bersihkan sisa lock profil Chrome jika sempat terpotong saat restart
+rm -f "$HOME/.config/google-chrome/SingletonLock" \
+      "$HOME/.config/google-chrome/SingletonCookie" \
+      "$HOME/.config/google-chrome/SingletonSocket" 2>/dev/null || true
 
 if command -v xset >/dev/null 2>&1; then
     xset s off || true
@@ -316,7 +318,6 @@ EOF
 
 chmod 755 "${HOME_DIR}/.config/tigervnc/xstartup"
 
-# Override entry .desktop Chrome untuk user agar otomatis memakai flag LXC/VNC.
 mkdir -p "${HOME_DIR}/.local/share/applications"
 
 cat > "${HOME_DIR}/.local/share/applications/google-chrome.desktop" <<'EOF'
@@ -345,9 +346,12 @@ EOF
 
 chmod 644 "${HOME_DIR}/.local/share/applications/google-chrome.desktop"
 
-# Helper peluncur Chrome ramah LXC/VNC jika diperlukan dari terminal.
 cat > "${HOME_DIR}/chrome-lxc.sh" <<'EOF'
 #!/usr/bin/env bash
+rm -f "${HOME}/.config/google-chrome/SingletonLock" \
+      "${HOME}/.config/google-chrome/SingletonCookie" \
+      "${HOME}/.config/google-chrome/SingletonSocket" 2>/dev/null || true
+
 exec google-chrome \
     --disable-gpu \
     --disable-dev-shm-usage \
@@ -363,7 +367,6 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     su - "$USER_NAME" -c "update-desktop-database '${HOME_DIR}/.local/share/applications' >/dev/null 2>&1 || true"
 fi
 
-# Hapus password dari variabel.
 unset PASSWORD1 PASSWORD2
 
 # ----------------------------------------------------------
@@ -394,7 +397,7 @@ echo "[8/9] Membuat service TigerVNC..."
 cat > /etc/systemd/system/vncserver-pesan.service <<EOF
 [Unit]
 Description=TigerVNC Server untuk ${USER_NAME} (${VNC_DISPLAY})
-After=network.target
+After=network.target local-fs.target
 
 [Service]
 Type=simple
@@ -404,8 +407,9 @@ WorkingDirectory=${HOME_DIR}
 
 Environment=HOME=${HOME_DIR}
 Environment=USER=${USER_NAME}
+Environment=XDG_RUNTIME_DIR=/run/user/${USER_UID}
 
-ExecStartPre=/bin/sh -c '/usr/bin/vncserver -kill ${VNC_DISPLAY} >/dev/null 2>&1 || true'
+ExecStartPre=/bin/sh -c 'mkdir -p /run/user/${USER_UID} && chown ${USER_NAME}:${USER_NAME} /run/user/${USER_UID} && chmod 700 /run/user/${USER_UID} && /usr/bin/vncserver -kill ${VNC_DISPLAY} >/dev/null 2>&1 || true'
 ExecStart=/usr/bin/vncserver ${VNC_DISPLAY} -fg -localhost yes -geometry 1366x768 -depth 24
 ExecStop=-/usr/bin/vncserver -kill ${VNC_DISPLAY}
 
@@ -456,7 +460,6 @@ systemctl daemon-reload
 systemctl enable vncserver-pesan.service
 systemctl enable novnc-pesan.service
 
-# Jalankan TigerVNC.
 systemctl restart vncserver-pesan.service
 
 echo
@@ -480,7 +483,6 @@ if [[ "$VNC_READY" -ne 1 ]]; then
     exit 1
 fi
 
-# Jalankan noVNC.
 systemctl restart novnc-pesan.service
 
 echo
@@ -500,7 +502,7 @@ if [[ "$NOVNC_READY" -ne 1 ]]; then
     echo
     echo "[ERROR] noVNC gagal membuka port ${NOVNC_PORT}."
     systemctl status novnc-pesan.service --no-pager || true
-    journalctl -u novncserver-pesan.service -n 40 --no-pager || true
+    journalctl -u novnc-pesan.service -n 40 --no-pager || true
     exit 1
 fi
 
