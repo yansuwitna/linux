@@ -9,10 +9,13 @@
 
 #include <Trade\Trade.mqh>
 
+input group "=== 1. Umum & Filter ==="
 input bool   InpAllSymbols    = false;         // Hitung semua simbol (false = simbol chart saja)
 input bool   InpFilterMagic   = true;          // Filter berdasarkan Magic Number (isolasi per grafik)
 input double InpModal         = 1000000000.0;  // Modal awal akun
-input double InpProfitMultiplier = 1.0;        // Pengali keuntungan (misal 0.01 untuk akun cent)
+input double InpProfitMultiplier = 0.01;        // Pengali keuntungan (misal 0.01 untuk akun cent)
+
+input group "=== 2. Notifikasi & Panel ==="
 input double InpProfitTarget  = 1000000000.0;  // Notifikasi jika total profit > nilai ini
 input string InpSoundFile     = "alert.wav";   // File suara (folder MT5\Sounds)
 input int    InpSoundInterval = 3;             // Interval bunyi (detik)
@@ -20,27 +23,35 @@ input color  InpBlinkColor    = clrDarkGreen;  // Warna kedip
 input bool   InpShowPanel     = false;         // Tampilkan Panel Info Grafik
 input int    InpX             = 200;           // Posisi X panel
 input int    InpY             = 25;            // Posisi Y panel
+input bool   InpFlashTaskbar  = false;         // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
+
+input group "=== 3. Trading & Martingale ==="
 input double InpLot           = 0.01;          // Lot awal (tombol 1)
 input double InpMartingale    = 2.0;           // Pengali Martingale per tombol
 input int    InpMartingaleSame = 1;            // Jml Martingale Sama (transaksi per level lot)
-input int    InpMaxMartingale = 100;           // Jumlah maksimal Martingale auto trade (seterusnya pakai lot terakhir)
+input int    InpMaxMartingale = 1000;           // Jumlah maksimal Martingale auto trade (seterusnya pakai lot terakhir)
 input ulong  InpMagic         = 20261207;      // Magic number order
-input bool   InpFlashTaskbar  = false;         // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
-input double InpAutoCloseProfit = 10000.0;     // Nilai dasar target auto close (tombol N = N x nilai ini)
+
+input group "=== 4. Auto Close ==="
+input double InpAutoCloseProfit = 100000.0;     // Nilai dasar target auto close (tombol N = N x nilai ini)
 input double InpAutoCloseLoss   = 0.0;         // Batas kerugian auto close semua transaksi (0 = nonaktif)
 input bool   InpEarlyClose      = true;        // Tutup Awal
 input int    InpEarlyTrades     = 5;           // Jml Transaksi (maksimal untuk tutup awal)
-input double InpEarlyProfit     = 5000.0;      // Total Keuntungan Tutup Awal
+input double InpEarlyProfit     = 50000.0;      // Total Keuntungan Tutup Awal
 input bool   InpAutoCloseOn   = true;          // Auto close aktif saat EA dimulai
+
+input group "=== 5. Auto Trade & Indikator ==="
 input bool   InpAutoTradeOn   = true;          // Auto trade aktif saat EA dimulai
 input int    InpBBPeriod      = 20;            // Periode Bollinger Bands
 input double InpBBDev         = 2.0;           // Deviasi Bollinger Bands
 input int    InpWPRPeriod     = 1;             // Periode Williams %R
 input double InpWPROverbought = -20.0;         // Level Overbought WPR (SELL)
 input double InpWPROversold   = -80.0;         // Level Oversold WPR (BUY)
-input double InpAutoDistance   = 100.0;        // Jarak antar transaksi otomatis (poin)
+input double InpAutoDistance   = 3000.0;        // Jarak antar transaksi otomatis (poin)
 input bool   InpAutoStrongOnly = false;        // Auto trade hanya saat STRONG (false = ANALISA BUY/SELL)
-input string InpWebsiteUrl     = "http://127.0.0.1:3000/api/reports"; // URL API website (laporan close all)
+
+input group "=== 6. Website Laporan Close All ==="
+input string InpWebsiteUrl     = "http://grafik.siakd.id/api/reports"; // URL API website (laporan close all)
 input string InpWebsiteKey     = "1234567890"; // API Key website (opsional, header X-API-Key)
 
 bool   g_autoClose = false;
@@ -82,6 +93,12 @@ bool   g_minimized    = false;
 color  g_origBg;
 datetime g_lastSound      = 0;
 datetime g_lastHistUpdate = 0;
+datetime g_chartStart     = 0;    // Waktu EA mulai tampil di grafik
+datetime g_groupStart     = 0;    // Waktu transaksi pertama grup berjalan
+bool     g_groupActive    = false;
+double   g_maxLoss        = 0;    // P/L terendah grup berjalan (<= 0)
+double   g_marginUsed     = 0;    // Margin terpakai grup berjalan saat ini
+double   g_maxMarginUsed  = 0;    // Margin terbesar terpakai selama grup berjalan
 
 double LotForLevel(int idx) // idx transaksi (0..): lot sama diulang InpMartingaleSame kali
 {
@@ -124,6 +141,7 @@ void SetupChartAppearance()
 int OnInit()
 {
    SetupChartAppearance();
+   g_chartStart = TimeLocal();
    g_origBg = clrWhite;
    g_autoClose = InpAutoCloseOn;
    g_autoTrade = InpAutoTradeOn;
@@ -201,7 +219,7 @@ void CreatePanel()
    ObjectSetInteger(0, bg, OBJPROP_XDISTANCE, InpX - 5);
    ObjectSetInteger(0, bg, OBJPROP_YDISTANCE, InpY - 5);
    ObjectSetInteger(0, bg, OBJPROP_XSIZE, InpShowPanel ? 1220 : 320);
-   ObjectSetInteger(0, bg, OBJPROP_YSIZE, InpShowPanel ? 530  : 92);
+   ObjectSetInteger(0, bg, OBJPROP_YSIZE, InpShowPanel ? 530  : 152);
    ObjectSetInteger(0, bg, OBJPROP_BGCOLOR, C'25,25,35');
    ObjectSetInteger(0, bg, OBJPROP_BORDER_TYPE, BORDER_FLAT);
    ObjectSetInteger(0, bg, OBJPROP_COLOR, clrGray);
@@ -214,6 +232,9 @@ void CreatePanel()
       CreateLabel("Equity",     InpX, InpY + dy,     "", clrWhite, 9);
       CreateLabel("Profit",     InpX, InpY + dy * 2, "", clrWhite, 9);
       CreateLabel("RealProfit", InpX, InpY + dy * 3, "", clrWhite, 9);
+      CreateLabel("ChartTime",  InpX, InpY + dy * 4, "", clrSilver, 9);
+      CreateLabel("MarginUsed", InpX, InpY + dy * 5, "", clrWhite, 9);
+      CreateLabel("MaxLoss",    InpX, InpY + dy * 6, "", clrWhite, 9);
       return;
    }
 
@@ -405,6 +426,7 @@ void CheckAutoClose()
    if(cnt <= 0) return;
 
    double total = bp + sp;
+   RefreshGroupStats(cnt, total);
 
    // Tutup Awal: jika jumlah transaksi masih <= batas, tutup semua saat
    // total keuntungan mencapai target awal. Jika transaksi lebih banyak,
@@ -457,6 +479,73 @@ void CalcPositions(double &buyLot, double &sellLot, double &buyPL, double &sellP
       else                                                      { sellLot += v; sellPL += pl; }
       count++;
    }
+}
+
+// Margin terpakai posisi yang cocok filter (dihitung per posisi agar
+// tetap sesuai filter simbol/magic, bukan margin seluruh akun).
+double CalcMarginUsed()
+{
+   double margin = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(PositionGetTicket(i) == 0 || !PosMatch()) continue;
+      string sym   = PositionGetString(POSITION_SYMBOL);
+      double vol   = PositionGetDouble(POSITION_VOLUME);
+      double price = PositionGetDouble(POSITION_PRICE_OPEN);
+      long   type  = PositionGetInteger(POSITION_TYPE);
+      double one   = 0;
+      ENUM_ORDER_TYPE orderType = (type == POSITION_TYPE_BUY) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      if(OrderCalcMargin(orderType, sym, vol, price, one)) margin += one;
+   }
+   return margin;
+}
+
+datetime EarliestPositionTime()
+{
+   datetime earliest = 0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(PositionGetTicket(i) == 0 || !PosMatch()) continue;
+      datetime t = (datetime)PositionGetInteger(POSITION_TIME);
+      if(earliest == 0 || t < earliest) earliest = t;
+   }
+   return earliest;
+}
+
+void ResetGroupStats()
+{
+   g_groupActive   = false;
+   g_groupStart    = 0;
+   g_maxLoss       = 0;
+   g_marginUsed    = 0;
+   g_maxMarginUsed = 0;
+}
+
+// Perbarui statistik grup transaksi berjalan. Grup baru dimulai dari
+// keadaan tanpa posisi (setelah semua transaksi ditutup). Kerugian
+// terbesar dan margin terbesar tidak diturunkan lagi selama grup sama,
+// walaupun P/L berjalan kemudian membaik atau menjadi untung.
+void RefreshGroupStats(int count, double totalPL)
+{
+   if(count <= 0) { ResetGroupStats(); return; }
+   if(!g_groupActive)
+   {
+      g_groupActive = true;
+      g_groupStart  = EarliestPositionTime();
+      g_maxLoss     = MathMin(0.0, totalPL);
+   }
+   if(totalPL < g_maxLoss) g_maxLoss = totalPL;
+   g_marginUsed = CalcMarginUsed();
+   if(g_marginUsed > g_maxMarginUsed) g_maxMarginUsed = g_marginUsed;
+}
+
+string FormatElapsed(long seconds)
+{
+   if(seconds < 0) seconds = 0;
+   long days = seconds / 86400;
+   long rest = seconds % 86400;
+   string tail = StringFormat("%02d:%02d:%02d", (int)(rest / 3600), (int)((rest % 3600) / 60), (int)(rest % 60));
+   return days > 0 ? (IntegerToString((long)days) + " hari " + tail) : tail;
 }
 
 void SetText(string name, string text, color clr = clrNONE)
@@ -669,11 +758,28 @@ void UpdatePanel()
    double bal = AccountInfoDouble(ACCOUNT_BALANCE);
    double realProfit = (bal - InpModal) * InpProfitMultiplier;
 
+   RefreshGroupStats(cnt, total);
+
    SetText("Balance",    "Saldo     : " + Fmt(bal) + " " + cur);
    SetText("Equity",     "Ekuiti    : " + Fmt(AccountInfoDouble(ACCOUNT_EQUITY)) + " " + cur);
    SetText("Profit",     "Total P/L : " + Fmt(total) + " (" + IntegerToString(cnt) + " posisi)", PLColor(total));
    SetText("RealProfit", "Keuntungan: " + (realProfit > 0 ? "+" : "") + Fmt(realProfit), PLColor(realProfit));
-   if(!InpShowPanel) { ChartRedraw(); return; }
+   if(!InpShowPanel)
+   {
+      string startStr = (g_chartStart > 0)
+         ? TimeToString(g_chartStart, TIME_DATE | TIME_MINUTES) : "-";
+      if(g_chartStart > 0)
+         startStr = StringSubstr(startStr, 8, 2) + "/" + StringSubstr(startStr, 5, 2)
+                  + " " + StringSubstr(startStr, 11, 5);
+      string elapsed = (g_chartStart > 0)
+         ? FormatElapsed((long)(TimeLocal() - g_chartStart)) : "-";
+      SetText("ChartTime",  "Waktu Grafik : " + startStr + " (" + elapsed + ")", clrSilver);
+      SetText("MarginUsed", "Margin Pakai : " + Fmt(g_marginUsed) + " " + cur);
+      SetText("MaxLoss",    "Rugi Terbesar: " + Fmt(g_maxLoss) + " " + cur,
+              g_maxLoss < 0 ? clrRed : clrWhite);
+      ChartRedraw();
+      return;
+   }
    SetText("BuyLot",  "Lot Buy   : " + Fmt(bl));
    SetText("BuyPL",   "P/L Buy   : " + Fmt(bp), PLColor(bp));
    SetText("SellLot", "Lot Sell  : " + Fmt(sl));
@@ -761,8 +867,11 @@ string BuildInputsJson()
    return s;
 }
 
-// Kirim laporan ke website saat semua posisi ditutup
-void SendCloseAllReport(int closedCount, double totalLot, double closeProfit)
+// Kirim laporan ke website saat semua posisi ditutup.
+// maxLoss = kerugian terbesar grup (nilai positif), marginUsed = margin
+// terbesar yang pernah dipakai grup transaksi tersebut.
+void SendCloseAllReport(int closedCount, double totalLot, double closeProfit,
+                        double maxLoss, double marginUsed)
 {
    if(InpWebsiteUrl == "") return;
    if(MQLInfoInteger(MQL_TESTER)) return; // WebRequest tidak tersedia di Strategy Tester
@@ -777,6 +886,8 @@ void SendCloseAllReport(int closedCount, double totalLot, double closeProfit)
       + "\"closed_count\":" + IntegerToString(closedCount) + ","
       + "\"total_lot\":" + DoubleToString(totalLot, 2) + ","
       + "\"close_profit\":" + DoubleToString(closeProfit, 2) + ","
+      + "\"max_loss\":" + DoubleToString(maxLoss, 2) + ","
+      + "\"margin_used\":" + DoubleToString(marginUsed, 2) + ","
       + "\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ","
       + "\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ","
       + "\"inputs\":" + BuildInputsJson() + ","
@@ -810,6 +921,18 @@ void ClosePositions(int type) // -1 semua, POSITION_TYPE_BUY / SELL
    double closedLot   = 0;
    double balanceBefore = AccountInfoDouble(ACCOUNT_BALANCE);
 
+   // Ambil statistik grup sebelum posisi ditutup (setelah ditutup margin
+   // kembali 0 dan P/L berjalan hilang).
+   double reportMaxLoss = 0, reportMarginUsed = 0;
+   if(type == -1)
+   {
+      double bl, sl, bp, sp; int cnt;
+      CalcPositions(bl, sl, bp, sp, cnt);
+      RefreshGroupStats(cnt, bp + sp);
+      reportMaxLoss    = MathAbs(g_maxLoss);
+      reportMarginUsed = g_maxMarginUsed;
+   }
+
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong ticket = PositionGetTicket(i);
@@ -829,7 +952,14 @@ void ClosePositions(int type) // -1 semua, POSITION_TYPE_BUY / SELL
    if(type == -1 && closedCount > 0)
    {
       double closeProfit = AccountInfoDouble(ACCOUNT_BALANCE) - balanceBefore;
-      SendCloseAllReport(closedCount, closedLot, closeProfit);
+      SendCloseAllReport(closedCount, closedLot, closeProfit,
+                         reportMaxLoss, reportMarginUsed);
+
+      // Grup selesai hanya jika tidak ada lagi posisi yang cocok filter.
+      // Jika masih ada yang gagal ditutup, grup yang sama masih berjalan.
+      double bl, sl, bp, sp; int remain;
+      CalcPositions(bl, sl, bp, sp, remain);
+      if(remain <= 0) ResetGroupStats();
    }
 }
 

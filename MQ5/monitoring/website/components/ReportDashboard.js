@@ -483,11 +483,20 @@ export default function ReportDashboard() {
           closed_count:
             totals.closed_count + (Number(report.closed_count) || 0),
           total_lot: totals.total_lot + (Number(report.total_lot) || 0),
+          margin_used: totals.margin_used + (Number(report.margin_used) || 0),
+          max_loss: Math.max(totals.max_loss, Number(report.max_loss) || 0),
           profit: totals.profit + (Number(report.profit) || 0),
           real_profit:
             totals.real_profit + (Number(report.real_profit) || 0),
         }),
-        { closed_count: 0, total_lot: 0, profit: 0, real_profit: 0 }
+        {
+          closed_count: 0,
+          total_lot: 0,
+          margin_used: 0,
+          max_loss: 0,
+          profit: 0,
+          real_profit: 0,
+        }
       ),
     [tableRows]
   );
@@ -783,6 +792,8 @@ export default function ReportDashboard() {
                 <th>Simbol</th>
                 <th className="num">Jumlah Trx</th>
                 <th className="num">Total Lot</th>
+                <th className="num">Margin Digunakan</th>
+                <th className="num">Kerugian Terbesar</th>
                 <th className="num">Saldo</th>
                 <th className="num">Keuntungan</th>
                 <th className="num">Keuntungan Real</th>
@@ -791,7 +802,7 @@ export default function ReportDashboard() {
             <tbody>
               {reports.length === 0 ? (
                 <tr>
-                  <td colSpan={9}>
+                  <td colSpan={11}>
                     <div className="empty">
                       <strong>Belum ada data</strong>
                       Laporan akan tersimpan otomatis saat EA mengirim data
@@ -817,6 +828,25 @@ export default function ReportDashboard() {
                     </td>
                     <td className="num strong">{formatNumber(report.closed_count, 0)}</td>
                     <td className="num">{formatNumber(report.total_lot, 2)}</td>
+                    <td className="num">
+                      {report.margin_used === null ||
+                      report.margin_used === undefined
+                        ? '-'
+                        : formatNumber(report.margin_used, 2)}{' '}
+                      <span className="small muted">{report.currency || ''}</span>
+                    </td>
+                    <td
+                      className={`num strong ${
+                        Number(report.max_loss) > 0 ? 'neg' : 'muted'
+                      }`}
+                    >
+                      {report.max_loss === null ||
+                      report.max_loss === undefined
+                        ? '-'
+                        : Number(report.max_loss) > 0
+                          ? `-${formatInteger(report.max_loss)}`
+                          : formatInteger(report.max_loss)}
+                    </td>
                     <td className="num strong pos">
                       {formatInteger(report.balance)}{' '}
                       <span className="small muted">{report.currency || ''}</span>
@@ -842,6 +872,18 @@ export default function ReportDashboard() {
                   </td>
                   <td className="num strong">
                     {formatNumber(tableTotals.total_lot, 2)}
+                  </td>
+                  <td className="num strong">
+                    {formatNumber(tableTotals.margin_used, 2)}
+                  </td>
+                  <td
+                    className={`num strong ${
+                      tableTotals.max_loss > 0 ? 'neg' : 'muted'
+                    }`}
+                  >
+                    {tableTotals.max_loss > 0
+                      ? `-${formatInteger(tableTotals.max_loss)}`
+                      : formatInteger(tableTotals.max_loss)}
                   </td>
                   <td className="num muted">-</td>
                   <td className={`num strong ${profitClass(tableTotals.profit)}`}>

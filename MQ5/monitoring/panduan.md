@@ -8,6 +8,10 @@ Data yang dicatat:
 
 - Jumlah transaksi yang ditutup
 - Total lot yang digunakan
+- Kerugian terbesar yang pernah tercapai selama grup transaksi tersebut
+  (`max_loss`, nilai positif)
+- Margin terbesar yang pernah dipakai grup transaksi tersebut
+  (`margin_used`)
 - Saldo terakhir setelah semua posisi ditutup
 
 Data ditampilkan di website dalam bentuk kartu ringkasan, tabel, dan grafik.
@@ -191,7 +195,11 @@ menutup minimal satu posisi, yaitu saat:
 - **Auto close loss** tercapai
 
 Yang dikirim adalah posisi yang **berhasil ditutup** pada proses tersebut,
-beserta total lot-nya dan saldo terakhir setelah penutupan.
+beserta total lot-nya dan saldo terakhir setelah penutupan. EA juga mengirim
+`max_loss` dan `margin_used` dari grup transaksi yang ditutup. Grup dimulai
+dari keadaan tanpa posisi setelah penutupan semua transaksi sebelumnya.
+Kerugian terbesar tetap dicatat walaupun P/L kemudian menjadi untung, lalu
+statistik grup diatur ulang setelah semua posisi selesai ditutup.
 
 Tombol **CLOSE BUY**, **CLOSE SELL**, dan **CLOSE PROFIT** tidak mengirim
 laporan karena bukan penutupan semua posisi.
@@ -210,7 +218,8 @@ Halaman utama `http://localhost:3000` menampilkan:
   hari/jam/menit/detik) yang diperbarui setiap detik
 - **Grafik saldo + batang keuntungan** setelah close all
 - **Grafik total lot & jumlah transaksi** per laporan
-- **Tabel laporan** lengkap dengan akun, simbol, saldo, keuntungan, dan keuntungan real.
+- **Tabel laporan** lengkap dengan akun, simbol, margin digunakan, kerugian
+  terbesar, saldo, keuntungan, dan keuntungan real.
   Kolom **Keuntungan** dihitung dari saldo laporan saat ini dikurangi saldo
   laporan sebelumnya. Khusus laporan paling lama (baris No. 1), keuntungannya
   memakai `close_profit` yang dihitung EA dari selisih saldo sebelum dan sesudah
@@ -258,6 +267,8 @@ Contoh body:
   "closed_count": 5,
   "total_lot": 0.31,
   "close_profit": 250.75,
+  "max_loss": 120.5,
+  "margin_used": 350.25,
   "balance": 10250.75,
   "equity": 10250.75,
   "closed_at": "2026.12.11 18:30:00"

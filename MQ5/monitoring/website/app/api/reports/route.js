@@ -8,10 +8,12 @@ export const dynamic = 'force-dynamic';
 const insertReport = db.prepare(`
   INSERT INTO close_reports
     (account, account_name, server, currency, symbol, magic,
-     closed_count, total_lot, close_profit, balance, equity, closed_at, inputs)
+     closed_count, total_lot, close_profit, max_loss, margin_used,
+     balance, equity, closed_at, inputs)
   VALUES
     (@account, @account_name, @server, @currency, @symbol, @magic,
-     @closed_count, @total_lot, @close_profit, @balance, @equity, @closed_at, @inputs)
+     @closed_count, @total_lot, @close_profit, @max_loss, @margin_used,
+     @balance, @equity, @closed_at, @inputs)
 `);
 
 const selectReportById = db.prepare(
@@ -139,6 +141,11 @@ export async function POST(request) {
   const balance = toNumber(body.balance);
   const equity = toNumber(body.equity);
   const closeProfit = toNumber(body.close_profit ?? body.closeProfit);
+  const maxLossRaw = toNumber(body.max_loss ?? body.maxLoss);
+  const maxLoss = maxLossRaw === null ? null : Math.abs(maxLossRaw);
+  const marginUsedRaw = toNumber(body.margin_used ?? body.marginUsed);
+  const marginUsed =
+    marginUsedRaw === null || marginUsedRaw < 0 ? null : marginUsedRaw;
   const account = toNumber(body.account);
   const magic = toNumber(body.magic);
 
@@ -173,6 +180,8 @@ export async function POST(request) {
     closed_count: closedCount,
     total_lot: totalLot,
     close_profit: closeProfit,
+    max_loss: maxLoss,
+    margin_used: marginUsed,
     balance,
     equity,
     closed_at: toText(body.closed_at ?? body.closedAt, 50),

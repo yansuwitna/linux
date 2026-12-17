@@ -27,6 +27,8 @@ db.exec(`
     closed_count  INTEGER NOT NULL DEFAULT 0,
     total_lot     REAL    NOT NULL DEFAULT 0,
     close_profit  REAL,
+    max_loss      REAL,
+    margin_used   REAL,
     balance       REAL    NOT NULL DEFAULT 0,
     equity        REAL,
     closed_at     TEXT,
@@ -37,13 +39,19 @@ db.exec(`
     ON close_reports (received_at);
 `);
 
-// Migrasi database lama yang belum memiliki kolom inputs / close_profit.
+// Migrasi database lama yang belum memiliki kolom tambahan.
 const columns = db.prepare('PRAGMA table_info(close_reports)').all();
 if (!columns.some((column) => column.name === 'inputs')) {
   db.exec('ALTER TABLE close_reports ADD COLUMN inputs TEXT');
 }
 if (!columns.some((column) => column.name === 'close_profit')) {
   db.exec('ALTER TABLE close_reports ADD COLUMN close_profit REAL');
+}
+if (!columns.some((column) => column.name === 'max_loss')) {
+  db.exec('ALTER TABLE close_reports ADD COLUMN max_loss REAL');
+}
+if (!columns.some((column) => column.name === 'margin_used')) {
+  db.exec('ALTER TABLE close_reports ADD COLUMN margin_used REAL');
 }
 
 globalForDb.__monitorReportDb = db;
