@@ -21,6 +21,7 @@ input string InpSoundFile     = "alert.wav";   // File suara (folder MT5\Sounds)
 input int    InpSoundInterval = 3;             // Interval bunyi (detik)
 input color  InpBlinkColor    = clrDarkGreen;  // Warna kedip
 input bool   InpShowPanel     = false;         // Tampilkan Panel Info Grafik
+input bool   InpShowComma     = false;         // Tampilkan koma pemisah ribuan (true = Ya, false = Tidak)
 input int    InpX             = 200;           // Posisi X panel
 input int    InpY             = 25;            // Posisi Y panel
 input bool   InpFlashTaskbar  = false;         // Taskbar MT5 ikut berkedip (perlu Allow DLL imports)
@@ -48,6 +49,7 @@ input int    InpWPRPeriod     = 1;             // Periode Williams %R
 input double InpWPROverbought = -20.0;         // Level Overbought WPR (SELL)
 input double InpWPROversold   = -80.0;         // Level Oversold WPR (BUY)
 input double InpAutoDistance   = 3000.0;        // Jarak antar transaksi otomatis (poin)
+input double InpGridMultiplier = 1.0;          // Pengali jarak grid antar transaksi (1 = tetap, 1.5 = membesar)
 input bool   InpAutoStrongOnly = false;        // Auto trade hanya saat STRONG (false = ANALISA BUY/SELL)
 
 input group "=== 6. Website Laporan Close All ==="
@@ -358,6 +360,18 @@ void UpdateAlertButton()
    ObjectSetInteger(0, at, OBJPROP_BGCOLOR, g_autoTrade ? clrSeaGreen : clrDimGray);
 }
 
+// Jarak poin yang wajib dicapai sebelum transaksi berikutnya dibuka.
+// existingCount = jumlah transaksi searah yang sudah terbuka:
+//   1 transaksi  -> InpAutoDistance
+//   2 transaksi  -> InpAutoDistance x InpGridMultiplier
+//   3 transaksi  -> InpAutoDistance x InpGridMultiplier^2, dan seterusnya.
+double GridDistancePoints(int existingCount)
+{
+   if(existingCount <= 0 || InpAutoDistance <= 0) return 0;
+   double mult = (InpGridMultiplier > 0) ? InpGridMultiplier : 1.0;
+   return InpAutoDistance * MathPow(mult, existingCount - 1);
+}
+
 void CheckAutoTrade()
 {
    if(!g_autoTrade) return;
@@ -394,8 +408,9 @@ void CheckAutoTrade()
 
    long targetType = (sig == 1) ? POSITION_TYPE_BUY : POSITION_TYPE_SELL;
    double curPrice = (sig == 1) ? ask : bid;
-   double minDist  = InpAutoDistance * _Point;
    int sameCount   = 0;
+   double lastPrice = 0;
+   datetime lastTime = 0;
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
@@ -404,10 +419,18 @@ void CheckAutoTrade()
       if(InpFilterMagic && (ulong)PositionGetInteger(POSITION_MAGIC) != InpMagic) continue;
       if(PositionGetInteger(POSITION_TYPE) != targetType) return;
       sameCount++;
-      double openPrice = PositionGetDouble(POSITION_PRICE_OPEN);
-      if(minDist > 0 && MathAbs(curPrice - openPrice) < minDist)
-         return;
+      datetime openTime = (datetime)PositionGetInteger(POSITION_TIME);
+      if(openTime >= lastTime)
+      {
+         lastTime  = openTime;
+         lastPrice = PositionGetDouble(POSITION_PRICE_OPEN);
+      }
    }
+
+   // Jarak diukur dari transaksi terakhir yang searah.
+   double minDist = GridDistancePoints(sameCount) * _Point;
+   if(sameCount > 0 && minDist > 0 && MathAbs(curPrice - lastPrice) < minDist)
+      return;
 
    int same    = MathMax(1, InpMartingaleSame);
    int maxLvl  = (MathMax(1, InpMaxMartingale) - 1) * same;
@@ -629,8 +652,9 @@ void SetText(string name, string text, color clr = clrNONE)
 
 color PLColor(double v) { return v > 0 ? clrLime : (v < 0 ? clrRed : clrWhite); }
 
-string Fmt(double v) // 1234567.891 -> 1,234,567.89
+string Fmt(double v) // 1234567.891 -> 1,234,567.89 (koma hanya jika InpShowComma = Ya)
 {
+   if(!InpShowComma) return DoubleToString(v, 2);
    string s   = DoubleToString(MathAbs(v), 2);
    int    dot = StringFind(s, ".");
    string ip  = StringSubstr(s, 0, dot), dp = StringSubstr(s, dot);
@@ -920,6 +944,7 @@ string BuildInputsJson()
    s += "\"InpSoundInterval\":\""    + IntegerToString(InpSoundInterval) + "\",";
    s += "\"InpBlinkColor\":\""       + ColorToString(InpBlinkColor, true) + "\",";
    s += "\"InpShowPanel\":\""        + (InpShowPanel ? "true" : "false") + "\",";
+   s += "\"InpShowComma\":\""        + (InpShowComma ? "true" : "false") + "\",";
    s += "\"InpX\":\""                + IntegerToString(InpX) + "\",";
    s += "\"InpY\":\""                + IntegerToString(InpY) + "\",";
    s += "\"InpLot\":\""              + DoubleToString(InpLot, 2) + "\",";
@@ -941,6 +966,7 @@ string BuildInputsJson()
    s += "\"InpWPROverbought\":\""    + DoubleToString(InpWPROverbought, 2) + "\",";
    s += "\"InpWPROversold\":\""      + DoubleToString(InpWPROversold, 2) + "\",";
    s += "\"InpAutoDistance\":\""     + DoubleToString(InpAutoDistance, 2) + "\",";
+   s += "\"InpGridMultiplier\":\""   + DoubleToString(InpGridMultiplier, 2) + "\",";
    s += "\"InpAutoStrongOnly\":\""   + (InpAutoStrongOnly ? "true" : "false") + "\",";
    s += "\"InpWebsiteUrl\":\""       + JsonEscape(InpWebsiteUrl) + "\",";
    s += "\"InpWebsiteKey\":\""       + (InpWebsiteKey == "" ? "" : "********") + "\"";
