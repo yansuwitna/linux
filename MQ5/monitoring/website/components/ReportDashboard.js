@@ -485,6 +485,10 @@ export default function ReportDashboard() {
           total_lot: totals.total_lot + (Number(report.total_lot) || 0),
           margin_used: totals.margin_used + (Number(report.margin_used) || 0),
           max_loss: Math.max(totals.max_loss, Number(report.max_loss) || 0),
+          max_adverse_points: Math.max(
+            totals.max_adverse_points,
+            Number(report.max_adverse_points) || 0
+          ),
           profit: totals.profit + (Number(report.profit) || 0),
           real_profit:
             totals.real_profit + (Number(report.real_profit) || 0),
@@ -494,6 +498,7 @@ export default function ReportDashboard() {
           total_lot: 0,
           margin_used: 0,
           max_loss: 0,
+          max_adverse_points: 0,
           profit: 0,
           real_profit: 0,
         }
@@ -794,6 +799,7 @@ export default function ReportDashboard() {
                 <th className="num">Total Lot</th>
                 <th className="num">Margin Digunakan</th>
                 <th className="num">Kerugian Terbesar</th>
+                <th className="num">Jarak Lawan Terbesar</th>
                 <th className="num">Saldo</th>
                 <th className="num">Keuntungan</th>
                 <th className="num">Keuntungan Real</th>
@@ -802,7 +808,7 @@ export default function ReportDashboard() {
             <tbody>
               {reports.length === 0 ? (
                 <tr>
-                  <td colSpan={11}>
+                  <td colSpan={12}>
                     <div className="empty">
                       <strong>Belum ada data</strong>
                       Laporan akan tersimpan otomatis saat EA mengirim data
@@ -847,6 +853,12 @@ export default function ReportDashboard() {
                           ? `-${formatInteger(report.max_loss)}`
                           : formatInteger(report.max_loss)}
                     </td>
+                    <td className="num">
+                      {report.max_adverse_points === null ||
+                      report.max_adverse_points === undefined
+                        ? '-'
+                        : `${formatNumber(report.max_adverse_points, 0)} poin`}
+                    </td>
                     <td className="num strong pos">
                       {formatInteger(report.balance)}{' '}
                       <span className="small muted">{report.currency || ''}</span>
@@ -884,6 +896,9 @@ export default function ReportDashboard() {
                     {tableTotals.max_loss > 0
                       ? `-${formatInteger(tableTotals.max_loss)}`
                       : formatInteger(tableTotals.max_loss)}
+                  </td>
+                  <td className="num strong">
+                    {`${formatNumber(tableTotals.max_adverse_points, 0)} poin`}
                   </td>
                   <td className="num muted">-</td>
                   <td className={`num strong ${profitClass(tableTotals.profit)}`}>

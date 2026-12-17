@@ -12,6 +12,9 @@ Data yang dicatat:
   (`max_loss`, nilai positif)
 - Margin terbesar yang pernah dipakai grup transaksi tersebut
   (`margin_used`)
+- Jarak poin tertinggi ke arah berlawanan dari harga buka transaksi
+  pertama grup (`max_adverse_points`). Untuk BUY diukur dari Bid yang
+  turun dan untuk SELL diukur dari Ask yang naik.
 - Saldo terakhir setelah semua posisi ditutup
 
 Data ditampilkan di website dalam bentuk kartu ringkasan, tabel, dan grafik.
@@ -219,7 +222,8 @@ Halaman utama `http://localhost:3000` menampilkan:
 - **Grafik saldo + batang keuntungan** setelah close all
 - **Grafik total lot & jumlah transaksi** per laporan
 - **Tabel laporan** lengkap dengan akun, simbol, margin digunakan, kerugian
-  terbesar, saldo, keuntungan, dan keuntungan real.
+  terbesar, jarak poin berlawanan terbesar, saldo, keuntungan, dan
+  keuntungan real.
   Kolom **Keuntungan** dihitung dari saldo laporan saat ini dikurangi saldo
   laporan sebelumnya. Khusus laporan paling lama (baris No. 1), keuntungannya
   memakai `close_profit` yang dihitung EA dari selisih saldo sebelum dan sesudah
@@ -269,6 +273,7 @@ Contoh body:
   "close_profit": 250.75,
   "max_loss": 120.5,
   "margin_used": 350.25,
+  "max_adverse_points": 4500,
   "balance": 10250.75,
   "equity": 10250.75,
   "closed_at": "2026.12.11 18:30:00"

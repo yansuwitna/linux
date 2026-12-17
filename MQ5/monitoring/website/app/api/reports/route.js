@@ -9,11 +9,11 @@ const insertReport = db.prepare(`
   INSERT INTO close_reports
     (account, account_name, server, currency, symbol, magic,
      closed_count, total_lot, close_profit, max_loss, margin_used,
-     balance, equity, closed_at, inputs)
+     max_adverse_points, balance, equity, closed_at, inputs)
   VALUES
     (@account, @account_name, @server, @currency, @symbol, @magic,
      @closed_count, @total_lot, @close_profit, @max_loss, @margin_used,
-     @balance, @equity, @closed_at, @inputs)
+     @max_adverse_points, @balance, @equity, @closed_at, @inputs)
 `);
 
 const selectReportById = db.prepare(
@@ -146,6 +146,11 @@ export async function POST(request) {
   const marginUsedRaw = toNumber(body.margin_used ?? body.marginUsed);
   const marginUsed =
     marginUsedRaw === null || marginUsedRaw < 0 ? null : marginUsedRaw;
+  const maxAdverseRaw = toNumber(
+    body.max_adverse_points ?? body.maxAdversePoints
+  );
+  const maxAdversePoints =
+    maxAdverseRaw === null || maxAdverseRaw < 0 ? null : maxAdverseRaw;
   const account = toNumber(body.account);
   const magic = toNumber(body.magic);
 
@@ -182,6 +187,7 @@ export async function POST(request) {
     close_profit: closeProfit,
     max_loss: maxLoss,
     margin_used: marginUsed,
+    max_adverse_points: maxAdversePoints,
     balance,
     equity,
     closed_at: toText(body.closed_at ?? body.closedAt, 50),

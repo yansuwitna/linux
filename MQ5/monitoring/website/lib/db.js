@@ -29,6 +29,7 @@ db.exec(`
     close_profit  REAL,
     max_loss      REAL,
     margin_used   REAL,
+    max_adverse_points REAL,
     balance       REAL    NOT NULL DEFAULT 0,
     equity        REAL,
     closed_at     TEXT,
@@ -52,6 +53,9 @@ if (!columns.some((column) => column.name === 'max_loss')) {
 }
 if (!columns.some((column) => column.name === 'margin_used')) {
   db.exec('ALTER TABLE close_reports ADD COLUMN margin_used REAL');
+}
+if (!columns.some((column) => column.name === 'max_adverse_points')) {
+  db.exec('ALTER TABLE close_reports ADD COLUMN max_adverse_points REAL');
 }
 
 globalForDb.__monitorReportDb = db;

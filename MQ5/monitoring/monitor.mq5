@@ -950,9 +950,10 @@ string BuildInputsJson()
 
 // Kirim laporan ke website saat semua posisi ditutup.
 // maxLoss = kerugian terbesar grup (nilai positif), marginUsed = margin
-// terbesar yang pernah dipakai grup transaksi tersebut.
+// terbesar yang pernah dipakai grup transaksi tersebut,
+// maxAdversePoints = jarak poin berlawanan tertinggi dari transaksi pertama.
 void SendCloseAllReport(int closedCount, double totalLot, double closeProfit,
-                        double maxLoss, double marginUsed)
+                        double maxLoss, double marginUsed, double maxAdversePoints)
 {
    if(InpWebsiteUrl == "") return;
    if(MQLInfoInteger(MQL_TESTER)) return; // WebRequest tidak tersedia di Strategy Tester
@@ -969,6 +970,7 @@ void SendCloseAllReport(int closedCount, double totalLot, double closeProfit,
       + "\"close_profit\":" + DoubleToString(closeProfit, 2) + ","
       + "\"max_loss\":" + DoubleToString(maxLoss, 2) + ","
       + "\"margin_used\":" + DoubleToString(marginUsed, 2) + ","
+      + "\"max_adverse_points\":" + DoubleToString(maxAdversePoints, 2) + ","
       + "\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ","
       + "\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ","
       + "\"inputs\":" + BuildInputsJson() + ","
@@ -1004,7 +1006,7 @@ void ClosePositions(int type) // -1 semua, POSITION_TYPE_BUY / SELL
 
    // Ambil statistik grup sebelum posisi ditutup (setelah ditutup margin
    // kembali 0 dan P/L berjalan hilang).
-   double reportMaxLoss = 0, reportMarginUsed = 0;
+   double reportMaxLoss = 0, reportMarginUsed = 0, reportMaxAdverse = 0;
    if(type == -1)
    {
       double bl, sl, bp, sp; int cnt;
@@ -1012,6 +1014,7 @@ void ClosePositions(int type) // -1 semua, POSITION_TYPE_BUY / SELL
       RefreshGroupStats(cnt, bp + sp);
       reportMaxLoss    = MathAbs(g_maxLoss);
       reportMarginUsed = g_maxMarginUsed;
+      reportMaxAdverse = g_maxAdversePoints;
    }
 
    for(int i = PositionsTotal() - 1; i >= 0; i--)
@@ -1034,7 +1037,7 @@ void ClosePositions(int type) // -1 semua, POSITION_TYPE_BUY / SELL
    {
       double closeProfit = AccountInfoDouble(ACCOUNT_BALANCE) - balanceBefore;
       SendCloseAllReport(closedCount, closedLot, closeProfit,
-                         reportMaxLoss, reportMarginUsed);
+                         reportMaxLoss, reportMarginUsed, reportMaxAdverse);
 
       // Grup selesai hanya jika tidak ada lagi posisi yang cocok filter.
       // Jika masih ada yang gagal ditutup, grup yang sama masih berjalan.

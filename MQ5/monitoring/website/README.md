@@ -9,6 +9,8 @@ Data yang dikirim EA:
 - Total lot yang digunakan
 - Kerugian terbesar selama grup transaksi (`max_loss`, nilai positif)
 - Margin terbesar yang dipakai grup transaksi (`margin_used`)
+- Jarak poin tertinggi ke arah berlawanan dari transaksi pertama
+  (`max_adverse_points`)
 - Saldo terakhir setelah semua posisi ditutup
 
 Data ditampilkan dalam **kartu ringkasan**, **tabel**, dan **grafik**.
@@ -101,6 +103,7 @@ Contoh body yang dikirim EA:
   "close_profit": 250.75,
   "max_loss": 120.5,
   "margin_used": 350.25,
+  "max_adverse_points": 4500,
   "balance": 10250.75,
   "equity": 10250.75,
   "inputs": {
