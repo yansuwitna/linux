@@ -3,16 +3,18 @@
 set -Eeuo pipefail
 
 # ==========================================================
-# RESET TOTAL + INSTALL LXDE + TIGERVNC + NOVNC
+# RESET TOTAL + INSTALASI LXDE + TIGERVNC + NOVNC
+# Debian LXC
+#
 # User       : pesan
-# VNC Port   : 5901
-# noVNC Port : 6081
 # Desktop    : LXDE
-# OS         : Debian LXC
+# VNC        : 5901
+# noVNC      : 6081
+#
+# Jalankan:
+# chmod +x pesan-lxc-vnc.sh
+# ./pesan-lxc-vnc.sh
 # ==========================================================
-
-export TERM="${TERM:-xterm}"
-export DEBIAN_FRONTEND=noninteractive
 
 USER_NAME="pesan"
 HOME_DIR="/home/pesan"
@@ -27,7 +29,7 @@ NOVNC_PORT="6081"
 trap '
 echo
 echo "[ERROR] Instalasi gagal pada baris ${LINENO}."
-echo "Periksa pesan error di atas."
+echo "Silakan periksa pesan error di atas."
 exit 1
 ' ERR
 
@@ -42,43 +44,67 @@ if [[ "$EUID" -ne 0 ]]; then
 fi
 
 # ----------------------------------------------------------
+# CEK TERMINAL
+# ----------------------------------------------------------
+
+if [[ ! -c /dev/tty ]]; then
+    echo "[ERROR] Terminal interaktif tidak ditemukan."
+    echo "Jalankan script langsung dari terminal SSH atau console LXC."
+    exit 1
+fi
+
+# Buka terminal khusus untuk seluruh input pengguna.
+# Tidak bergantung pada stdin script.
+if ! exec 3<>/dev/tty; then
+    echo "[ERROR] Tidak dapat membuka /dev/tty."
+    exit 1
+fi
+
+# ----------------------------------------------------------
 # HEADER
 # ----------------------------------------------------------
 
-clear || true
-
+echo
 echo "=================================================="
 echo " RESET TOTAL LXDE + TIGERVNC + NOVNC"
 echo "=================================================="
 echo
-
 echo "Informasi jaringan:"
 ip -brief address || true
 
 echo
 echo "Konfigurasi:"
-echo "User Linux : pesan"
-echo "VNC        : ${VNC_PORT}"
-echo "noVNC      : ${NOVNC_PORT}"
+echo "User       : pesan"
+echo "Desktop    : LXDE"
+echo "VNC Port   : 5901"
+echo "noVNC Port : 6081"
 echo
 
 # ----------------------------------------------------------
 # INPUT PASSWORD
 # ----------------------------------------------------------
 
-echo "Masukkan password baru akun pesan."
-echo "Password minimal 6 karakter."
+echo "Masukkan password baru akun Linux dan VNC pesan."
+echo "Minimal 6 karakter."
 echo
 
 while true; do
 
-    printf "Password baru: "
-    IFS= read -r -s PASSWORD1
-    echo
+    printf "Password baru: " >&3
+    IFS= read -r -s PASSWORD1 <&3 || {
+        echo
+        echo "[ERROR] Gagal membaca password dari terminal."
+        exit 1
+    }
+    echo >&3
 
-    printf "Ulangi password: "
-    IFS= read -r -s PASSWORD2
-    echo
+    printf "Ulangi password: " >&3
+    IFS= read -r -s PASSWORD2 <&3 || {
+        echo
+        echo "[ERROR] Gagal membaca konfirmasi password."
+        exit 1
+    }
+    echo >&3
 
     if [[ -z "$PASSWORD1" ]]; then
         echo "Password tidak boleh kosong."
@@ -93,7 +119,6 @@ while true; do
         echo "Password berhasil diterima."
         break
     fi
-
 done
 
 # ----------------------------------------------------------
@@ -104,13 +129,20 @@ echo
 echo "=================================================="
 echo " PERINGATAN RESET TOTAL"
 echo "=================================================="
+echo
 echo "Akun pesan akan dihapus dan dibuat ulang."
 echo "Seluruh isi /home/pesan akan dihapus."
 echo "Service VNC dan noVNC lama akan dihapus."
 echo
+echo "Pastikan tidak ada data penting."
+echo
 
-printf "Ketik RESET untuk melanjutkan: "
-IFS= read -r CONFIRM
+printf "Ketik RESET untuk melanjutkan: " >&3
+IFS= read -r CONFIRM <&3 || {
+    echo
+    echo "[ERROR] Konfirmasi tidak terbaca."
+    exit 1
+}
 
 if [[ "$CONFIRM" != "RESET" ]]; then
     echo "Instalasi dibatalkan."
@@ -119,68 +151,18 @@ if [[ "$CONFIRM" != "RESET" ]]; then
 fi
 
 # ----------------------------------------------------------
-# [1/9] STOP SERVICE LAMA
+# [1/9] UPDATE DAN INSTALL PAKET
 # ----------------------------------------------------------
 
 echo
-echo "[1/9] Menghentikan service lama..."
+echo "[1/9] Memperbarui daftar paket..."
 
-systemctl disable --now novnc-pesan.service 2>/dev/null || true
-systemctl disable --now vncserver-pesan.service 2>/dev/null || true
-
-# Hentikan sesi user lama
-if id "$USER_NAME" >/dev/null 2>&1; then
-    loginctl terminate-user "$USER_NAME" 2>/dev/null || true
-    pkill -KILL -u "$USER_NAME" 2>/dev/null || true
-fi
-
-# Hentikan proses lama pada port
-if command -v fuser >/dev/null 2>&1; then
-    fuser -k "${VNC_PORT}/tcp" 2>/dev/null || true
-    fuser -k "${NOVNC_PORT}/tcp" 2>/dev/null || true
-fi
-
-sleep 2
-
-# ----------------------------------------------------------
-# [2/9] HAPUS KONFIGURASI LAMA
-# ----------------------------------------------------------
-
-echo
-echo "[2/9] Membersihkan konfigurasi lama..."
-
-rm -f /etc/systemd/system/vncserver-pesan.service
-rm -f /etc/systemd/system/novnc-pesan.service
-
-systemctl daemon-reload
-systemctl reset-failed 2>/dev/null || true
-
-# Hapus user dan home
-if id "$USER_NAME" >/dev/null 2>&1; then
-    userdel -r -f "$USER_NAME" || true
-fi
-
-rm -rf "$HOME_DIR"
-
-# Bersihkan display lama
-rm -f /tmp/.X1-lock
-rm -f /tmp/.X11-unix/X1
-
-# ----------------------------------------------------------
-# [3/9] UPDATE SISTEM
-# ----------------------------------------------------------
-
-echo
-echo "[3/9] Memperbarui daftar paket..."
+export DEBIAN_FRONTEND=noninteractive
 
 apt-get update
 
-# ----------------------------------------------------------
-# [4/9] INSTALL PAKET
-# ----------------------------------------------------------
-
 echo
-echo "[4/9] Menginstal LXDE, TigerVNC, dan noVNC..."
+echo "[2/9] Menginstal paket kebutuhan..."
 
 apt-get install --no-install-recommends -y \
     sudo \
@@ -200,7 +182,54 @@ apt-get install --no-install-recommends -y \
     psmisc
 
 # ----------------------------------------------------------
-# [5/9] BUAT USER BARU
+# [3/9] STOP SERVICE LAMA
+# ----------------------------------------------------------
+
+echo
+echo "[3/9] Menghentikan service lama..."
+
+systemctl disable --now novnc-pesan.service 2>/dev/null || true
+systemctl disable --now vncserver-pesan.service 2>/dev/null || true
+
+# Hentikan proses milik user lama.
+if id "$USER_NAME" >/dev/null 2>&1; then
+    loginctl terminate-user "$USER_NAME" 2>/dev/null || true
+    pkill -KILL -u "$USER_NAME" 2>/dev/null || true
+fi
+
+# Hentikan proses yang menggunakan port khusus ini.
+fuser -k "${VNC_PORT}/tcp" 2>/dev/null || true
+fuser -k "${NOVNC_PORT}/tcp" 2>/dev/null || true
+
+sleep 2
+
+# ----------------------------------------------------------
+# [4/9] HAPUS KONFIGURASI LAMA
+# ----------------------------------------------------------
+
+echo
+echo "[4/9] Menghapus konfigurasi dan akun lama..."
+
+rm -f /etc/systemd/system/vncserver-pesan.service
+rm -f /etc/systemd/system/novnc-pesan.service
+
+systemctl daemon-reload
+systemctl reset-failed 2>/dev/null || true
+
+# Hapus akun lama beserta home directory.
+if id "$USER_NAME" >/dev/null 2>&1; then
+    userdel -r -f "$USER_NAME"
+fi
+
+# Pastikan sisa direktori terhapus.
+rm -rf "$HOME_DIR"
+
+# Bersihkan display X lama.
+rm -f /tmp/.X1-lock
+rm -f /tmp/.X11-unix/X1
+
+# ----------------------------------------------------------
+# [5/9] MEMBUAT USER BARU
 # ----------------------------------------------------------
 
 echo
@@ -222,15 +251,15 @@ chmod 700 "$HOME_DIR"
 # ----------------------------------------------------------
 
 echo
-echo "[6/9] Mengatur TigerVNC..."
+echo "[6/9] Membuat konfigurasi TigerVNC..."
 
-# Password VNC
+# Membuat password VNC.
 printf '%s\n' "$PASSWORD1" | vncpasswd -f \
     > "$HOME_DIR/.config/tigervnc/passwd"
 
 chmod 600 "$HOME_DIR/.config/tigervnc/passwd"
 
-# Konfigurasi startup LXDE
+# Membuat startup LXDE.
 cat > "$HOME_DIR/.config/tigervnc/xstartup" <<'EOF'
 #!/bin/sh
 
@@ -246,7 +275,7 @@ chmod 755 "$HOME_DIR/.config/tigervnc/xstartup"
 
 chown -R pesan:pesan "$HOME_DIR"
 
-# Hapus password dari variabel
+# Hapus password dari variabel.
 unset PASSWORD1 PASSWORD2
 
 # ----------------------------------------------------------
@@ -254,9 +283,15 @@ unset PASSWORD1 PASSWORD2
 # ----------------------------------------------------------
 
 echo
-echo "[7/9] Mengatur noVNC..."
+echo "[7/9] Menyiapkan noVNC..."
 
-ln -sfn /usr/share/novnc/vnc.html /usr/share/novnc/index.html
+if [[ -f /usr/share/novnc/vnc.html ]]; then
+    ln -sfn /usr/share/novnc/vnc.html \
+        /usr/share/novnc/index.html
+else
+    echo "[ERROR] File noVNC vnc.html tidak ditemukan."
+    exit 1
+fi
 
 systemctl enable haveged
 systemctl restart haveged
@@ -278,6 +313,7 @@ Type=simple
 User=pesan
 Group=pesan
 WorkingDirectory=/home/pesan
+
 Environment=HOME=/home/pesan
 Environment=USER=pesan
 
@@ -309,7 +345,7 @@ User=pesan
 Group=pesan
 WorkingDirectory=/home/pesan
 
-ExecStart=/usr/bin/websockify --foreground --web=/usr/share/novnc/ 0.0.0.0:6081 127.0.0.1:5901
+ExecStart=/usr/bin/websockify --web=/usr/share/novnc/ 0.0.0.0:6081 127.0.0.1:5901
 
 Restart=always
 RestartSec=3
@@ -321,21 +357,22 @@ WantedBy=multi-user.target
 EOF
 
 # ----------------------------------------------------------
-# [9/9] START SERVICE DAN VERIFIKASI
+# [9/9] AKTIFKAN DAN PERIKSA SERVICE
 # ----------------------------------------------------------
 
 echo
-echo "[9/9] Menjalankan service..."
+echo "[9/9] Mengaktifkan service..."
 
 systemctl daemon-reload
 
 systemctl enable vncserver-pesan.service
 systemctl enable novnc-pesan.service
 
+# Jalankan TigerVNC.
 systemctl restart vncserver-pesan.service
 
 echo
-echo "Menunggu TigerVNC..."
+echo "Menunggu TigerVNC aktif..."
 
 VNC_READY=0
 
@@ -348,16 +385,18 @@ for i in {1..30}; do
 done
 
 if [[ "$VNC_READY" -ne 1 ]]; then
-    echo "[ERROR] TigerVNC gagal aktif."
+    echo
+    echo "[ERROR] TigerVNC gagal membuka port 5901."
     systemctl status vncserver-pesan.service --no-pager || true
     journalctl -u vncserver-pesan.service -n 40 --no-pager || true
     exit 1
 fi
 
+# Jalankan noVNC.
 systemctl restart novnc-pesan.service
 
 echo
-echo "Menunggu noVNC..."
+echo "Menunggu noVNC aktif..."
 
 NOVNC_READY=0
 
@@ -370,7 +409,8 @@ for i in {1..30}; do
 done
 
 if [[ "$NOVNC_READY" -ne 1 ]]; then
-    echo "[ERROR] noVNC gagal aktif."
+    echo
+    echo "[ERROR] noVNC gagal membuka port 6081."
     systemctl status novnc-pesan.service --no-pager || true
     journalctl -u novnc-pesan.service -n 40 --no-pager || true
     exit 1
@@ -385,18 +425,16 @@ echo "=================================================="
 echo " INSTALASI BERHASIL"
 echo "=================================================="
 echo
-
-echo "Akun Linux : pesan"
+echo "User Linux : pesan"
 echo "Desktop    : LXDE"
 echo "VNC Port   : 5901"
 echo "noVNC Port : 6081"
 echo
-
-echo "Alamat akses:"
+echo "Akses browser:"
 echo "http://IP-LXC:6081/"
 echo
-
 echo "Status layanan:"
+
 systemctl is-active vncserver-pesan.service
 systemctl is-active novnc-pesan.service
 
@@ -406,6 +444,8 @@ ss -ltnp | grep -E ':5901|:6081' || true
 
 echo
 echo "=================================================="
-echo " SELESAI"
+echo " RESET DAN INSTALASI SELESAI"
 echo "=================================================="
+
+exec 3>&-
 ```
