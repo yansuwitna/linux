@@ -182,9 +182,6 @@ void GetPositionsInfo(int &buyCount, int &sellCount,
    lastBuyPrice = 0.0;
    lastSellPrice = 0.0;
 
-   ulong lastBuyTime = 0;
-   ulong lastSellTime = 0;
-
    int total = PositionsTotal();
    for(int i = 0; i < total; i++)
    {
@@ -198,29 +195,24 @@ void GetPositionsInfo(int &buyCount, int &sellCount,
       double profit   = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
       double volume   = PositionGetDouble(POSITION_VOLUME);
       double openPrc  = PositionGetDouble(POSITION_PRICE_OPEN);
-      ulong  openTime = (ulong)PositionGetInteger(POSITION_TIME);
 
       if(type == POSITION_TYPE_BUY)
       {
          buyCount++;
          buyProfit += profit;
          buyLot += volume;
-         if(openTime >= lastBuyTime)
-         {
-            lastBuyTime = openTime;
+         // Gunakan harga open BUY terendah agar transaksi baru tidak terbuka di antara posisi yang ada
+         if(lastBuyPrice == 0.0 || openPrc < lastBuyPrice)
             lastBuyPrice = openPrc;
-         }
       }
       else if(type == POSITION_TYPE_SELL)
       {
          sellCount++;
          sellProfit += profit;
          sellLot += volume;
-         if(openTime >= lastSellTime)
-         {
-            lastSellTime = openTime;
+         // Gunakan harga open SELL tertinggi agar transaksi baru tidak terbuka di antara posisi yang ada
+         if(lastSellPrice == 0.0 || openPrc > lastSellPrice)
             lastSellPrice = openPrc;
-         }
       }
    }
 }
