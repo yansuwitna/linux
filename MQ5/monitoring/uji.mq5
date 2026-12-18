@@ -15,6 +15,7 @@ input double InpJarakTransaksi     = 100.0;  // Jarak Antar Transaksi (Points)
 input double InpModal              = 1000.0; // Modal Awal (USD)
 input double InpMartingale         = 1.5;    // Martingale (Pengali Lot)
 input double InpPengaliJarak       = 1.2;    // Pengali Jarak Antar Transaksi
+input bool   InpReverseSignal      = false;  // Balik Arah Transaksi (Reverse)
 
 input group "=== Pengaturan Indikator ==="
 input int    InpBBPeriod           = 20;     // Bollinger Bands Period
@@ -126,15 +127,23 @@ void OnTick()
    double sellThreshold = middleBB + 0.75 * (upperBB - middleBB);
    double buyThreshold  = middleBB - 0.75 * (middleBB - lowerBB);
 
+   // Sinyal analisa awal
+   bool signalSell = (bid > sellThreshold && wprVal > InpWPRUpper);
+   bool signalBuy  = (ask < buyThreshold && wprVal < InpWPRLower);
+
+   // Balik arah jika InpReverseSignal aktif
+   bool openSell = InpReverseSignal ? signalBuy  : signalSell;
+   bool openBuy  = InpReverseSignal ? signalSell : signalBuy;
+
    // Entry SELL awal: hanya jika belum ada transaksi (buyCount == 0 && sellCount == 0)
-   if(buyCount == 0 && sellCount == 0 && bid > sellThreshold && wprVal > InpWPRUpper)
+   if(buyCount == 0 && sellCount == 0 && openSell)
    {
       double lot = NormalizeLot(InpLot);
       trade.Sell(lot, _Symbol, bid, 0, 0, "EA Sell Awal");
    }
 
    // Entry BUY awal: hanya jika belum ada transaksi (buyCount == 0 && sellCount == 0)
-   if(buyCount == 0 && sellCount == 0 && ask < buyThreshold && wprVal < InpWPRLower)
+   if(buyCount == 0 && sellCount == 0 && openBuy)
    {
       double lot = NormalizeLot(InpLot);
       trade.Buy(lot, _Symbol, ask, 0, 0, "EA Buy Awal");
