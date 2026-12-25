@@ -88,6 +88,8 @@ bool     g_closeSentThisCandle = false;
 datetime g_lastEntrySignalTime = 0;
 datetime g_lastCloseSignalTime = 0;
 string   g_lastSignalAction    = "";
+string   g_lastSignalPayload   = "";
+string   g_lastSignalTimeStr   = "";
 string   g_lastSignalText      = "Belum Ada";
 
 //+------------------------------------------------------------------+
@@ -109,6 +111,8 @@ int OnInit()
    g_lastEntrySignalTime = 0;
    g_lastCloseSignalTime = 0;
    g_lastSignalAction    = "";
+   g_lastSignalPayload   = "";
+   g_lastSignalTimeStr   = "";
    g_lastSignalText      = "Belum Ada";
    g_bbShortName         = "";
    g_wprShortName        = "";
@@ -560,8 +564,10 @@ bool KirimSinyal(string aksi, double lot, bool bypassCandleLock = false)
       g_lastEntrySignalTime = nowTime;
    }
 
-   g_lastSignalAction = aksiClean;
-   g_lastSignalText   = payload + " (" + TimeToString(TimeLocal(), TIME_SECONDS) + ")";
+   g_lastSignalAction  = aksiClean;
+   g_lastSignalPayload = payload;
+   g_lastSignalTimeStr = TimeToString(TimeLocal(), TIME_SECONDS);
+   g_lastSignalText    = payload + " (" + g_lastSignalTimeStr + ")";
 
    Print("Sinyal ditulis [", InpSignalFile, "]: ", payload);
    return(true);
@@ -876,6 +882,37 @@ void HapusIndikatorDariChart()
 }
 
 //+------------------------------------------------------------------+
+//| Menghitung teks informasi lot transaksi selanjutnya              |
+//+------------------------------------------------------------------+
+string GetNextLotInfoText(int buyCount, int sellCount)
+{
+   int lotDigits = GetLotDigits();
+
+   if(buyCount == 0 && sellCount == 0)
+   {
+      double initLot = NormalizeLot(InpLot);
+      return(DoubleToString(initLot, lotDigits) + " (Entry Awal)");
+   }
+
+   if(buyCount > 0 && sellCount == 0)
+   {
+      double nextBuy = NormalizeLot(InpLot * MathPow(InpMartingale, buyCount));
+      return(DoubleToString(nextBuy, lotDigits) + " (BUY #" + IntegerToString(buyCount + 1) + ")");
+   }
+
+   if(sellCount > 0 && buyCount == 0)
+   {
+      double nextSell = NormalizeLot(InpLot * MathPow(InpMartingale, sellCount));
+      return(DoubleToString(nextSell, lotDigits) + " (SELL #" + IntegerToString(sellCount + 1) + ")");
+   }
+
+   double nextBuy  = NormalizeLot(InpLot * MathPow(InpMartingale, buyCount));
+   double nextSell = NormalizeLot(InpLot * MathPow(InpMartingale, sellCount));
+   return(DoubleToString(nextBuy, lotDigits) + " (B#" + IntegerToString(buyCount + 1) +
+          ") | " + DoubleToString(nextSell, lotDigits) + " (S#" + IntegerToString(sellCount + 1) + ")");
+}
+
+//+------------------------------------------------------------------+
 //| Menampilkan informasi di grafik dengan background                |
 //+------------------------------------------------------------------+
 void UpdateChartInfo(int buyCount, int sellCount,
@@ -892,6 +929,7 @@ void UpdateChartInfo(int buyCount, int sellCount,
    else if(sellCount > 0)                 jenisTransaksi = "SELL";
 
    int    jmlTransaksi     = buyCount + sellCount;
+   int    lotDigits        = GetLotDigits();
    double totalLot         = buyLot + sellLot;
    double keuntunganGrup   = buyProfit + sellProfit;
    double targetKeuntungan = GetTargetKeuntunganPersen();
@@ -899,10 +937,25 @@ void UpdateChartInfo(int buyCount, int sellCount,
                              ? (FormatAngka(targetKeuntungan) + " (" + DoubleToString(InpPersentaseKeuntungan, 2) + "%)")
                              : "Nonaktif";
 
-   bool   algoOn   = (bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED);
-   string modeText = algoOn ? "Sinyal File (Algo ON)" : "Sinyal File (Algo OFF)";
-   string curCode  = GetKodeMataUang();
-   string curMode  = (InpMataUang == MATA_UANG_OTOMATIS) ? " (Otomatis)" : " (Manual)";
+   bool   algoOn      = (bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED);
+   string modeText    = algoOn ? "Sinyal File (Algo ON)" : "Sinyal File (Algo OFF)";
+   string curCode     = GetKodeMataUang();
+   string curMode     = (InpMataUang == MATA_UANG_OTOMATIS) ? " (Otomatis)" : " (Manual)";
+   string nextLotText = GetNextLotInfoText(buyCount, sellCount);
+
+   bool   fileWaiting = FileIsExist(InpSignalFile);
+   string txtFileInfo = "Belum Ada (" + InpSignalFile + ")";
+   if(g_lastSignalPayload != "")
+   {
+      if(fileWaiting)
+         txtFileInfo = g_lastSignalPayload + " -> Menunggu Python (" + InpSignalFile + ")";
+      else
+         txtFileInfo = g_lastSignalPayload + " @ " + g_lastSignalTimeStr + " (Sudah diambil)";
+   }
+   else if(fileWaiting)
+   {
+      txtFileInfo = "File ada di " + InpSignalFile + " (Menunggu Python)";
+   }
 
    string txtTitle = "INFORMASI EA NON-AUTO (AKUN2)";
    string txtL0    = "Mata Uang Akun   : " + curCode + curMode;
@@ -911,11 +964,12 @@ void UpdateChartInfo(int buyCount, int sellCount,
    string txtL3    = "Keuntungan Real  : " + FormatAngka(keuntunganReal);
    string txtL4    = StringFormat("Jenis Transaksi  : %s", jenisTransaksi);
    string txtL5    = StringFormat("Jml Transaksi    : %d (B:%d | S:%d)", jmlTransaksi, buyCount, sellCount);
-   string txtL6    = StringFormat("Lot Digunakan    : %.2f", totalLot);
-   string txtL7    = "Keuntungan Grup  : " + FormatAngka(keuntunganGrup) + " (B:" + FormatAngka(buyProfit) + " | S:" + FormatAngka(sellProfit) + ")";
-   string txtL8    = "Target Profit %  : " + targetText;
-   string txtL9    = "Mode Eksekusi    : " + modeText;
-   string txtL10   = "Sinyal Terakhir  : " + g_lastSignalText;
+   string txtL6    = "Lot Digunakan    : " + DoubleToString(totalLot, lotDigits);
+   string txtL7    = "Lot Selanjutnya  : " + nextLotText;
+   string txtL8    = "Keuntungan Grup  : " + FormatAngka(keuntunganGrup) + " (B:" + FormatAngka(buyProfit) + " | S:" + FormatAngka(sellProfit) + ")";
+   string txtL9    = "Target Profit %  : " + targetText;
+   string txtL10   = "Mode Eksekusi    : " + modeText;
+   string txtL11   = "Dikirim ke txt   : " + txtFileInfo;
 
    int maxChars = StringLen(txtTitle);
    maxChars = MathMax(maxChars, StringLen(txtL0));
@@ -929,10 +983,11 @@ void UpdateChartInfo(int buyCount, int sellCount,
    maxChars = MathMax(maxChars, StringLen(txtL8));
    maxChars = MathMax(maxChars, StringLen(txtL9));
    maxChars = MathMax(maxChars, StringLen(txtL10));
+   maxChars = MathMax(maxChars, StringLen(txtL11));
 
    // Hitung lebar/posisi panel secara dinamis agar angka mata uang panjang (mis. IDR/USC) tetap muat
-   int panelW = MathMax(400, maxChars * 7 + 30);
-   int panelH = 240;
+   int panelW = MathMax(420, maxChars * 7 + 30);
+   int panelH = 258;
    int chartW = (int)ChartGetInteger(0, CHART_WIDTH_IN_PIXELS, 0);
    int chartH = (int)ChartGetInteger(0, CHART_HEIGHT_IN_PIXELS, 0);
 
@@ -965,11 +1020,13 @@ void UpdateChartInfo(int buyCount, int sellCount,
    ObjectSetInteger(0, bgName, OBJPROP_YSIZE, panelH);
 
    // Warna profit dinamis
-   color totalClr  = (keuntunganTotal >= 0) ? clrLimeGreen : clrTomato;
-   color realClr   = (keuntunganReal >= 0)  ? clrLimeGreen : clrTomato;
-   color grupClr   = (keuntunganGrup >= 0)  ? clrLimeGreen : clrTomato;
-   color targetClr = (targetKeuntungan > 0.0) ? clrKhaki : clrSilver;
-   color modeClr   = algoOn ? clrKhaki : clrDeepSkyBlue;
+   color totalClr   = (keuntunganTotal >= 0) ? clrLimeGreen : clrTomato;
+   color realClr    = (keuntunganReal >= 0)  ? clrLimeGreen : clrTomato;
+   color grupClr    = (keuntunganGrup >= 0)  ? clrLimeGreen : clrTomato;
+   color targetClr  = (targetKeuntungan > 0.0) ? clrKhaki : clrSilver;
+   color modeClr    = algoOn ? clrKhaki : clrDeepSkyBlue;
+   color nextLotClr = (jmlTransaksi > 0) ? clrGold : clrLightSkyBlue;
+   color txtClr     = fileWaiting ? clrOrange : clrAqua;
 
    int textX  = panelX + 12;
    int startY = panelY + 10;
@@ -983,10 +1040,11 @@ void UpdateChartInfo(int buyCount, int sellCount,
    SetLabel("L4",  txtL4,  textX, startY + stepY * 5);
    SetLabel("L5",  txtL5,  textX, startY + stepY * 6);
    SetLabel("L6",  txtL6,  textX, startY + stepY * 7);
-   SetLabel("L7",  txtL7,  textX, startY + stepY * 8, grupClr);
-   SetLabel("L8",  txtL8,  textX, startY + stepY * 9, targetClr);
-   SetLabel("L9",  txtL9,  textX, startY + stepY * 10, modeClr);
-   SetLabel("L10", txtL10, textX, startY + stepY * 11, clrAqua);
+   SetLabel("L7",  txtL7,  textX, startY + stepY * 8, nextLotClr);
+   SetLabel("L8",  txtL8,  textX, startY + stepY * 9, grupClr);
+   SetLabel("L9",  txtL9,  textX, startY + stepY * 10, targetClr);
+   SetLabel("L10", txtL10, textX, startY + stepY * 11, modeClr);
+   SetLabel("L11", txtL11, textX, startY + stepY * 12, txtClr);
 
    ChartRedraw(0);
 }
