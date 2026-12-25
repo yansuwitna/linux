@@ -4,6 +4,7 @@
   "mouse_move_duration": 0.28,
   "click_delay_sec": 0.08,
   "type_interval_sec": 0.03,
+  "post_entry_wait_sec": 0.8,
   "close_click_interval_sec": 0.35,
   "max_close_clicks": 20,
   "max_close_duration_sec": 15.0,

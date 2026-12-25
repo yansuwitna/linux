@@ -133,6 +133,56 @@ class SignalMonitor:
             self._on_signal_status("CLOSE_START,0", "Gagal Eksekusi")
             self._on_log("ERROR", f"Error saat eksekusi CLOSE beruntun: {exc}")
 
+    def _remove_immediate(self, signal_path: str) -> bool:
+        """Hapus file sinyal segera (untuk CLOSE_START/CLOSE_STOP atau teks rusak)."""
+        try:
+            os.remove(signal_path)
+            return True
+        except PermissionError:
+            self._on_log("WARN", "File sinyal masih dikunci saat akan dihapus, menunda siklus...")
+            return False
+        except FileNotFoundError:
+            return False
+        except OSError as exc:
+            self._on_log("ERROR", f"Gagal menghapus sinyal.txt: {exc}")
+            return False
+
+    def _remove_after_transaction(self, signal_path: str, expected_stripped: str) -> None:
+        """Hapus file sinyal SETELAH transaksi selesai, tanpa menghapus sinyal CLOSE baru yang menimpa."""
+        for _ in range(3):
+            try:
+                with open(signal_path, "r", encoding="utf-8-sig") as f:
+                    current = f.read().replace("\ufeff", "").replace("\x00", "").strip()
+            except FileNotFoundError:
+                return
+            except PermissionError:
+                time.sleep(0.05)
+                continue
+            except OSError:
+                break
+
+            if current and current != expected_stripped:
+                try:
+                    new_action, _ = parse_signal_line(current)
+                    if new_action in ("CLOSE_START", "CLOSE_STOP", "CLOSE"):
+                        self._on_log("INFO", f"File sinyal sudah berganti ke {current}; tidak dihapus.")
+                        return
+                except ValueError:
+                    pass
+            break
+
+        for _ in range(3):
+            try:
+                os.remove(signal_path)
+                return
+            except FileNotFoundError:
+                return
+            except PermissionError:
+                time.sleep(0.05)
+            except OSError as exc:
+                self._on_log("ERROR", f"Gagal menghapus sinyal.txt setelah selesai: {exc}")
+                return
+
     def _process_signal_file(self, signal_path: str, config: dict[str, Any]) -> None:
         try:
             with open(signal_path, "r", encoding="utf-8-sig") as f:
@@ -161,34 +211,27 @@ class SignalMonitor:
 
         self._empty_reads = 0
 
-        # Hapus file sinyal SEBELUM eksekusi klik agar tidak pernah dieksekusi dua kali
-        try:
-            os.remove(signal_path)
-        except PermissionError:
-            self._on_log("WARN", "File sinyal masih dikunci saat akan dihapus, menunda eksekusi...")
-            return
-        except FileNotFoundError:
-            return
-        except OSError as exc:
-            self._on_log("ERROR", f"Gagal menghapus sinyal.txt: {exc}")
-            return
-
         try:
             action, lot = parse_signal_line(stripped)
         except ValueError as exc:
+            self._remove_immediate(signal_path)
             self._on_signal_status(stripped, f"Error: {exc}")
             self._on_log("ERROR", f"Format sinyal tidak valid ({stripped}): {exc}")
             return
 
-        if action == "CLOSE_START":
-            self._closing_active = True
-            self._closing_started_at = time.monotonic()
-            self._closing_clicks_done = 0
-            self._on_signal_status("CLOSE_START,0", "Menutup Beruntun...")
-            self._on_log("INFO", "CLOSE_START diterima: mulai klik beruntun hingga CLOSE_STOP.")
-            return
+        # Untuk CLOSE_START & CLOSE_STOP, file harus segera dikosongkan agar siap menerima sinyal berikutnya
+        if action in ("CLOSE_START", "CLOSE_STOP"):
+            if not self._remove_immediate(signal_path):
+                return
 
-        if action == "CLOSE_STOP":
+            if action == "CLOSE_START":
+                self._closing_active = True
+                self._closing_started_at = time.monotonic()
+                self._closing_clicks_done = 0
+                self._on_signal_status("CLOSE_START,0", "Menutup Beruntun...")
+                self._on_log("INFO", "CLOSE_START diterima: mulai klik beruntun hingga CLOSE_STOP.")
+                return
+
             clicks_total = self._closing_clicks_done
             was_closing = self._closing_active
             self._closing_active = False
@@ -198,17 +241,24 @@ class SignalMonitor:
             self._on_log("OK", f"CLOSE_STOP diterima: penutupan berhenti ({clicks_total}x klik).")
             return
 
-        # Jika sinyal normal masuk, pastikan state closing lama tidak aktif
+        # Untuk BUY / SELL / CLOSE biasa: JANGAN hapus file sebelum transaksi selesai agar EA tidak mengubah/mengirim ulang sinyal!
         self._closing_active = False
         self._closing_clicks_done = 0
 
         display_signal = f"CLOSE,{int(round(lot))}" if action == "CLOSE" else f"{action},{format_lot(lot)}"
-        self._on_log("INFO", f"Sinyal diterima & file dihapus: {display_signal}")
+        self._on_log("INFO", f"Sinyal diterima (file ditahan sampai eksekusi selesai): {display_signal}")
 
         try:
             detail = self._executor.execute_signal(action, lot, config, hover_only=False)
+            if action in ("BUY", "SELL"):
+                post_wait = max(0.0, float(config.get("post_entry_wait_sec", 0.8)))
+                if post_wait > 0.0:
+                    self._stop_event.wait(post_wait)
+            else:
+                self._stop_event.wait(0.25)
+
             self._on_signal_status(display_signal, "Dieksekusi")
-            self._on_log("OK", detail)
+            self._on_log("OK", f"{detail} | File sinyal dihapus.")
         except pyautogui.FailSafeException:
             self.pause_monitoring()
             self._on_signal_status(display_signal, "FAILSAFE STOP")
@@ -219,3 +269,5 @@ class SignalMonitor:
         except Exception as exc:  # pragma: no cover - pengaman runtime Windows
             self._on_signal_status(display_signal, "Gagal Eksekusi")
             self._on_log("ERROR", f"Error saat eksekusi klik: {exc}")
+        finally:
+            self._remove_after_transaction(signal_path, stripped)

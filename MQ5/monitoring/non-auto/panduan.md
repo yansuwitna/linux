@@ -34,19 +34,18 @@ Sistem ini terdiri dari dua komponen utama:
 [MT5 Chart + NonAuto_Akun2.ex5]  (Algo Trading = OFF)
         │
         │  Analisa BB + Williams' %R / Martingale / Target Profit %
-        │  Panggil KirimSinyal("BUY" | "SELL" | "CLOSE", lot)
+        │  Panggil KirimSinyal("BUY" | "SELL" | "CLOSE_START" | "CLOSE_STOP", ...)
         ▼
-[MQL5\Files\sinyal.txt]  ── contoh isi: BUY,0.05  |  SELL,0.02  |  CLOSE,0
+[MQL5\Files\sinyal.txt]  ── contoh isi: BUY,0.05  |  SELL,0.02  |  CLOSE_START,0
         │
         │  Dipantau tiap 200ms oleh Python background thread
         │  (tangani PermissionError jika file sedang ditulis MT5)
         ▼
-[Python Hapus sinyal.txt] ── dihapus DULU sebelum klik agar tidak double-order
-        │
-        ▼
-[Klik Mouse Koordinat Tetap]
-  ├── BUY / SELL : Gerak halus ke LOT -> Ctrl+A -> Backspace -> ketik lot -> klik BUY/SELL
-  └── CLOSE      : Gerak halus ke CLOSE -> klik CLOSE
+[Eksekusi Mouse + Tunggu Konfirmasi]
+  ├── BUY / SELL  : File DITAHAN (EA terkunci tidak bisa menulis sinyal ganda)
+  │                 -> Gerak ke LOT -> ketik lot -> klik BUY/SELL
+  │                 -> tunggu konfirmasi (post_entry_wait_sec = 0.8s) -> BARU hapus sinyal.txt
+  └── CLOSE_START : Hapus file -> klik CLOSE beruntun tiap 0.35s sampai menerima CLOSE_STOP
 ```
 
 ---

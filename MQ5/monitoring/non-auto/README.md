@@ -53,7 +53,7 @@ EA ini mengadopsi penuh logika analisa dan alur proses dari `akun2.mq5`, tetapi 
 6. **Proteksi Anti-Spam di `KirimSinyal(string aksi, double lot)`**:
    - Format penulisan: `AKSI,LOT` (`BUY,0.05`, `SELL,0.02`, `CLOSE,3`, `CLOSE_START,0`, `CLOSE_STOP,0`).
    - Ditulis dengan flag `FILE_ANSI` agar bersih tanpa karakter BOM UTF-16.
-   - Proteksi **1x per candle** untuk Entry Awal (`InpSatuSinyalPerCandle = true`), cooldown waktu (`InpCooldownDetik = 3`), timer `100ms` saat closing agar `CLOSE_STOP` langsung terkirim walau market sepi tick, serta penahanan entry baru sampai `CLOSE_STOP` diproses.
+   - Proteksi **1x per candle** untuk Entry Awal (`InpSatuSinyalPerCandle = true`), cooldown waktu (`InpCooldownDetik = 3`), penahanan file `sinyal.txt` oleh Python selama klik & jeda konfirmasi order (`post_entry_wait_sec = 0.8s`) agar tidak terjadi transaksi ganda saat sideways, timer `100ms` saat closing agar `CLOSE_STOP` langsung terkirim walau market sepi tick, serta penahanan entry baru sampai `CLOSE_STOP` diproses.
 
 ---
 

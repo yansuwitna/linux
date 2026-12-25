@@ -27,6 +27,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "mouse_move_duration": 0.28,
     "click_delay_sec": 0.08,
     "type_interval_sec": 0.03,
+    "post_entry_wait_sec": 0.8,
     "close_click_interval_sec": 0.35,
     "max_close_clicks": 20,
     "max_close_duration_sec": 15.0,
@@ -76,6 +77,7 @@ def load_config(config_path: Path | str = DEFAULT_CONFIG_PATH) -> dict[str, Any]
         "mouse_move_duration",
         "click_delay_sec",
         "type_interval_sec",
+        "post_entry_wait_sec",
         "close_click_interval_sec",
         "max_close_clicks",
         "max_close_duration_sec",
@@ -90,6 +92,7 @@ def load_config(config_path: Path | str = DEFAULT_CONFIG_PATH) -> dict[str, Any]
     merged["mouse_move_duration"] = max(0.05, float(merged["mouse_move_duration"]))
     merged["click_delay_sec"] = max(0.02, float(merged["click_delay_sec"]))
     merged["type_interval_sec"] = max(0.01, float(merged["type_interval_sec"]))
+    merged["post_entry_wait_sec"] = max(0.0, float(merged["post_entry_wait_sec"]))
     merged["close_click_interval_sec"] = max(0.05, float(merged["close_click_interval_sec"]))
     merged["max_close_clicks"] = max(1, int(merged["max_close_clicks"]))
     merged["max_close_duration_sec"] = max(2.0, float(merged["max_close_duration_sec"]))
