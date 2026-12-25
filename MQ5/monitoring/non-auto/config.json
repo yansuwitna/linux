@@ -4,6 +4,8 @@
   "mouse_move_duration": 0.28,
   "click_delay_sec": 0.08,
   "type_interval_sec": 0.03,
+  "close_click_interval_sec": 0.35,
+  "max_close_clicks": 20,
   "window_alpha": 0.65,
   "always_on_top": true,
   "coordinates": {
