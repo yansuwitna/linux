@@ -1,0 +1,257 @@
+# Panduan Lengkap Sistem Semi-Otomatis MT5 (`non-auto`)
+
+Dokumen ini menjelaskan cara memasang, menghubungkan, mengkalibrasi, dan menjalankan sistem semi-otomatis MetaTrader 5 pada folder `non-auto`.
+
+Sistem ini terdiri dari dua komponen utama:
+1. **EA Analisa (`NonAuto_Akun2.mq5`)** — mengadopsi penuh logika analisa dan proses transaksi dari `akun2.mq5`, berjalan di MT5 **meskipun tombol Algo Trading NONAKTIF**, dan tidak memanggil `OrderSend()`. Sebagai gantinya, EA menulis sinyal ke file `MQL5\Files\sinyal.txt`.
+2. **Aplikasi Python GUI Automation (`python_executor`)** — jendela mini mengambang (*Always on Top* & semi-transparan) yang memantau `sinyal.txt` setiap `200ms`, langsung menghapus file sebelum eksekusi agar tidak terjadi order ganda, lalu menggerakkan kursor secara halus ke koordinat `(X, Y)` tetap untuk mengklik panel **One Click Trading** atau tombol **Close** di MT5.
+
+---
+
+## 1. Isi Folder `non-auto`
+
+| File / Folder | Keterangan |
+| --- | --- |
+| `ea/NonAuto_Akun2.mq5` | Kode sumber EA analisa (adopsi `akun2.mq5`) |
+| `ea/NonAuto_Akun2.ex5` | File EA siap pakai hasil kompilasi MetaEditor 64-bit |
+| `python_executor/main.py` | Entry point aplikasi GUI (mengaktifkan DPI awareness Windows) |
+| `python_executor/gui_app.py` | Antarmuka jendela mini mengambang, kalibrasi 3 detik, kontrol & log |
+| `python_executor/monitor.py` | Pemantau `sinyal.txt` di background thread (`200ms`) |
+| `python_executor/executor.py` | Penggerak mouse halus (`easeOutQuad`) & klik di koordinat tetap |
+| `python_executor/config_manager.py` | Pembaca/penyimpan `config.json` & auto-deteksi folder MT5 |
+| `config.json` | Menyimpan path `sinyal.txt`, pengaturan jeda/tampilan, dan koordinat `(X, Y)` |
+| `requirements.txt` | Daftar paket Python (`pyautogui>=0.9.54`) |
+| `start_executor.bat` | Launcher klik ganda untuk menjalankan aplikasi di Windows |
+| `panduan.md` | Panduan lengkap ini |
+| `README.md` | Ringkasan teknis proyek |
+
+---
+
+## 2. Alur Kerja Sistem
+
+```text
+[MT5 Chart + NonAuto_Akun2.ex5]  (Algo Trading = OFF)
+        │
+        │  Analisa BB + Williams' %R / Martingale / Target Profit %
+        │  Panggil KirimSinyal("BUY" | "SELL" | "CLOSE", lot)
+        ▼
+[MQL5\Files\sinyal.txt]  ── contoh isi: BUY,0.05  |  SELL,0.02  |  CLOSE,0
+        │
+        │  Dipantau tiap 200ms oleh Python background thread
+        │  (tangani PermissionError jika file sedang ditulis MT5)
+        ▼
+[Python Hapus sinyal.txt] ── dihapus DULU sebelum klik agar tidak double-order
+        │
+        ▼
+[Klik Mouse Koordinat Tetap]
+  ├── BUY / SELL : Gerak halus ke LOT -> Ctrl+A -> Backspace -> ketik lot -> klik BUY/SELL
+  └── CLOSE      : Gerak halus ke CLOSE -> klik CLOSE
+```
+
+---
+
+## 3. Persiapan Aplikasi Python (Windows)
+
+### Opsi A — Klik Ganda (Disarankan)
+Jika virtual environment `.venv` sudah tersedia di dalam folder `non-auto`, cukup klik ganda:
+```text
+non-auto\start_executor.bat
+```
+
+### Opsi B — Menjalankan Manual via Terminal / PowerShell
+1. Buka PowerShell atau Command Prompt di dalam folder `non-auto`.
+2. Pasang dependensi (cukup sekali):
+   ```bat
+   pip install -r requirements.txt
+   ```
+3. Jalankan aplikasi GUI:
+   ```bat
+   python python_executor\main.py
+   ```
+
+---
+
+## 4. Memasang EA di MetaTrader 5
+
+1. Buka **MetaTrader 5** → klik menu **File → Open Data Folder**.
+2. Buka folder **`MQL5\Experts\`**.
+3. Salin file `non-auto\ea\NonAuto_Akun2.ex5` (dan/atau `NonAuto_Akun2.mq5`) ke dalam `MQL5\Experts\`.
+   - Jika Anda mengedit `NonAuto_Akun2.mq5`, buka file tersebut di **MetaEditor** lalu klik **Compile** agar file `.ex5` ikut terbarui.
+4. Kembali ke MT5, buka panel **Navigator** (`Ctrl + N`), klik kanan **Expert Advisors → Refresh**.
+5. Pastikan tombol **Algo Trading** di toolbar atas tetap **NONAKTIF (ikon merah / stop)**.
+6. Drag **`NonAuto_Akun2`** ke chart simbol yang ingin dianalisa.
+7. Aktifkan panel **One Click Trading** di chart dengan menekan **`Alt + T`**.
+   - Jika baru pertama kali memakai One Click Trading di MT5 tersebut, klik kanan chart → **One Click Trading**, centang persetujuan (*I Accept these Terms and Conditions*), lalu klik **OK** agar klik mouse langsung mengeksekusi order tanpa pop-up konfirmasi.
+8. Pastikan panel **Toolbox** (`Ctrl + T`) tab **Trade** terlihat jika Anda akan mengkalibrasi tombol **CLOSE** dari baris posisi.
+
+### Daftar Input EA (`NonAuto_Akun2.mq5`)
+
+#### Pengaturan Transaksi (Adopsi `akun2.mq5`)
+| Input | Default | Keterangan |
+| --- | --- | --- |
+| `InpLot` | `0.01` | Lot awal untuk entry pertama |
+| `InpJarakTransaksi` | `100.0` | Jarak minimal antar posisi averaging/martingale (Points) |
+| `InpModal` | `1000.0` | Modal acuan (sesuai mata uang akun MT5, mis. USD/USC/IDR/EUR) untuk menghitung target profit % & panel info |
+| `InpPersentaseKeuntungan` | `1.0` | Target profit berjalan dalam % modal untuk Close All (`0` = nonaktif) |
+| `InpTungguCandleBaru` | `true` | Menunggu candle baru terbentuk setelah Close All % sebelum entry ulang |
+| `InpMartingale` | `1.5` | Pengali lot untuk posisi averaging berikutnya |
+| `InpPengaliJarak` | `1.2` | Pengali jarak poin untuk level averaging berikutnya |
+| `InpReverseSignal` | `false` | Membalik arah sinyal entry (`BUY` ↔ `SELL`) |
+
+#### Pengaturan Indikator (Adopsi `akun2.mq5`)
+| Input | Default | Keterangan |
+| --- | --- | --- |
+| `InpBBPeriod` | `20` | Periode Bollinger Bands |
+| `InpBBDeviation` | `2.0` | Deviasi Bollinger Bands |
+| `InpWPRPeriod` | `14` | Periode Williams' %R |
+| `InpWPRUpper` | `-20.0` | Batas atas Williams' %R |
+| `InpWPRLower` | `-80.0` | Batas bawah Williams' %R |
+
+#### Pengaturan Sinyal File (Non-Auto)
+| Input | Default | Keterangan |
+| --- | --- | --- |
+| `InpSignalFile` | `sinyal.txt` | Nama file sinyal yang ditulis di folder `MQL5\Files\` |
+| `InpSatuSinyalPerCandle` | `true` | Membatasi sinyal entry/martingale maksimal 1x per candle |
+| `InpSatuClosePerCandle` | `false` | Jika `false`, sinyal `CLOSE` boleh diulang setelah cooldown bila posisi Martingale masih tersisa |
+| `InpCooldownDetik` | `5` | Jeda minimal antar penulisan sinyal (detik) agar tidak spam saat menunggu klik Python |
+
+#### Pengaturan Lainnya
+| Input | Default | Keterangan |
+| --- | --- | --- |
+| `InpFilterMagic` | `true` | `true` = hanya menghitung posisi dengan Magic Number sesuai `InpMagicNumber` |
+| `InpMagicNumber` | `0` | **Wajib `0`** untuk membaca order manual / One Click Trading MT5 |
+| `InpMataUang` | `MATA_UANG_OTOMATIS` | Deteksi mata uang otomatis dari akun MT5 (`ACCOUNT_CURRENCY`), atau pilih manual (`USD`/`IDR`/`USC`/`EUR`/`GBP`/`JPY`) |
+| `InpShowDecimals` | `true` | Tampilkan digit desimal sesuai mata uang akun (`0` untuk JPY, `2` untuk USD/USC/EUR, dll.) |
+| `InpPengaliKeuntungan` | `1.0` | Pengali tampilan `Keuntungan Real` pada panel informasi chart |
+
+#### Pengaturan Tampilan Grafik & Posisi Info
+| Input | Default | Keterangan |
+| --- | --- | --- |
+| `InpAturWarnaChart` | `true` | Otomatis mengubah background grafik putih dan candle hijau/merah saat EA dipasang |
+| `InpBgColor` | `clrWhite` | Warna background grafik |
+| `InpBullColor` | `clrGreen` | Warna candle naik (bull) |
+| `InpBearColor` | `clrRed` | Warna candle turun (bear) |
+| `InpTampilkanIndikator` | `true` | Otomatis menambahkan Bollinger Bands & Williams' %R ke grafik (dan membersihkannya saat EA dilepas) |
+| `InpPanelCorner` | `CORNER_LEFT_UPPER` | Sudut acuan panel informasi (`LEFT_UPPER`, `RIGHT_UPPER`, `LEFT_LOWER`, `RIGHT_LOWER`) |
+| `InpPanelX` | `10` | Geser posisi horizontal panel informasi dalam pixel dari sudut acuan |
+| `InpPanelY` | `95` | Geser posisi vertikal panel informasi dalam pixel dari sudut acuan (default `95` agar berada di bawah panel One Click Trading) |
+
+> **Penting:** Order yang dibuka melalui klik tombol One Click Trading MT5 selalu memiliki **Magic Number = `0`**. Karena itu, biarkan `InpMagicNumber = 0` agar EA dapat membaca posisi terbuka, menghitung total lot/profit, serta memicu Martingale dan Close dengan akurat.
+
+---
+
+## 5. Cara Menghubungkan Path `MQL5\Files\sinyal.txt`
+
+Karena setiap instalasi MT5 memiliki folder Data ID masing-masing di Windows, hubungkan aplikasi Python ke folder `MQL5\Files` milik MT5 yang sedang Anda gunakan.
+
+### Metode 1 — Otomatis (`Auto MT5`)
+1. Di jendela **MT5 Non-Auto Executor**, klik tombol **`Auto MT5`**.
+2. Aplikasi otomatis memindai folder `%APPDATA%\MetaQuotes\Terminal\*\MQL5\Files`.
+3. Jika hanya ada 1 terminal MT5, path langsung terisi dan tersimpan ke `config.json`.
+4. Jika ada lebih dari 1 terminal MT5, pilih path terminal yang sedang aktif lalu klik **Gunakan Path Ini** (atau klik ganda barisnya).
+
+### Metode 2 — Pilih Folder (`Pilih Folder`)
+1. Di MT5, klik **File → Open Data Folder**, buka folder **`MQL5\Files`**, lalu lihat lokasinya.
+   *(Cara cepat lain: lihat tab **Experts** pada Toolbox MT5 — saat EA dipasang, EA langsung mencetak baris `Path File Sinyal: ...`).*
+2. Di aplikasi Python, klik **`Pilih Folder`**.
+3. Pilih folder **`MQL5\Files`** tersebut. Aplikasi otomatis menambahkan nama file `sinyal.txt` di belakangnya dan menyimpannya ke `config.json`.
+
+### Metode 3 — Tempel Manual
+Tempel path lengkap (misalnya `C:\Users\Nama\AppData\Roaming\MetaQuotes\Terminal\<ID>\MQL5\Files\sinyal.txt`) ke kolom input path lalu klik **`Simpan`** (atau tekan `Enter`).
+
+### Opsi Lokasi File Fleksibel (Misal Ingin Memakai `D:\MT5\sinyal.txt`)
+Secara default, MetaTrader 5 membatasi (*sandbox*) fungsi `FileOpen()` sehingga EA hanya boleh menulis ke dalam `<Data Folder MT5>\MQL5\Files\`. Jika Anda mengisi `InpSignalFile = "D:\MT5\sinyal.txt"` secara langsung, MT5 akan menolaknya.
+
+Jika Anda ingin lokasi file sinyal lebih fleksibel (atau diletakkan di `D:\MT5\`), tersedia opsi berikut:
+
+1. **Windows Directory Junction (`mklink /J`) — Langsung Bisa Dipakai Tanpa Ubah Kode EA:**
+   - Buat folder target, misalnya `D:\MT5`.
+   - Buka Command Prompt dan buat tautan folder dari dalam `MQL5\Files\` ke `D:\MT5`:
+     ```bat
+     mklink /J "<Data Folder MT5>\MQL5\Files\ext" "D:\MT5"
+     ```
+     *(Ganti `<Data Folder MT5>` dengan path dari **File → Open Data Folder** di MT5).*
+   - Pada input EA `NonAuto_Akun2`, isi `InpSignalFile = "ext\sinyal.txt"`.
+   - Pada aplikasi Python Executor, isi path menjadi `D:\MT5\sinyal.txt` lalu klik **`Simpan`**.
+   - *(Catatan: pastikan izin NTFS/antivirus di Windows Anda mengizinkan MT5 menulis melalui folder junction).*
+
+2. **Mode Portable MT5 (`/portable`) — Tanpa Ubah Kode EA:**
+   - Jika folder instalasi MT5 berada di `D:\MT5` dan dijalankan dengan shortcut berargumen `/portable`, maka folder datanya ikut berpindah ke `D:\MT5\MQL5\Files\`.
+   - File sinyal otomatis dibuat di `D:\MT5\MQL5\Files\sinyal.txt`, lalu cukup arahkan aplikasi Python ke path tersebut.
+
+3. **Modifikasi Kode EA dengan `FILE_COMMON` — Tanpa DLL:**
+   - Jika menginginkan satu lokasi tetap untuk semua terminal MT5 di PC yang sama (tanpa mencari ID terminal), `FileOpen()` di `NonAuto_Akun2.mq5` dapat ditambah flag `FILE_COMMON` agar selalu menulis ke:
+     `%APPDATA%\MetaQuotes\Terminal\Common\Files\sinyal.txt`
+
+4. **Modifikasi Kode EA dengan Windows API (`kernel32.dll`) — Path Bebas Penuh:**
+   - Untuk menulis langsung ke path drive mana pun (mis. `D:\MT5\sinyal.txt`) tanpa folder junction, `NonAuto_Akun2.mq5` dapat dimodifikasi untuk memanggil `CreateFileW`, `WriteFile`, dan `CloseHandle` dari `kernel32.dll`.
+   - Wajib mengaktifkan **Allow DLL imports** pada `Tools → Options → Expert Advisors` dan pada properti EA. Izin DLL ini terpisah dari tombol **Algo Trading**, sehingga tetap bekerja meskipun Algo Trading **NONAKTIF**.
+
+---
+
+## 6. Kalibrasi Koordinat Tetap (`LOT`, `BUY`, `SELL`, `CLOSE`)
+
+Sebelum kalibrasi, **atur posisi dan ukuran jendela MT5 terlebih dahulu** (sebaiknya dalam kondisi *Maximize* atau tata letak tetap yang tidak akan Anda geser lagi).
+
+1. Pastikan panel **One Click Trading** (`Alt + T`) terlihat jelas pada chart.
+2. Untuk setiap titik berikut di Python Executor, klik tombol **`Set Koordinat`**, lalu segera arahkan ujung kursor mouse tepat ke tengah tombol target di MT5 selama hitung mundur **3 detik**:
+   - **`LOT`** → arahkan ke **kotak angka input Lot** di tengah panel One Click Trading.
+   - **`BUY`** → arahkan ke **tombol BUY** pada panel One Click Trading.
+   - **`SELL`** → arahkan ke **tombol SELL** pada panel One Click Trading.
+   - **`CLOSE`** → arahkan ke **tombol `×` (tutup posisi)** pada baris posisi paling atas di tab **Toolbox → Trade** (`Ctrl + T`), atau tombol *Close All* pada panel utilitas chart jika Anda memakainya.
+3. Saat hitung mundur selesai, koordinat `(X, Y)` otomatis disimpan ke `config.json`.
+
+> **Catatan tentang tombol `CLOSE` saat ada beberapa posisi Martingale:**
+> Jika Anda mengarahkan `CLOSE` ke tombol `×` pada baris posisi ke-1 di tab Trade, satu kali klik akan menutup posisi ke-1, lalu posisi ke-2 otomatis naik menempati koordinat baris ke-1 tersebut. Selama `InpSatuClosePerCandle = false`, EA akan menunggu `InpCooldownDetik` (default `5` detik), melihat masih ada posisi terbuka, lalu mengirim `CLOSE,0` lagi sampai semua posisi habis tertutup.
+
+---
+
+## 7. Uji Coba & Menjalankan Eksekutor
+
+### Tahap 1 — Uji Gerak Tanpa Klik (Aman)
+1. Centang **`Mode Aman (Hover saja)`**.
+2. Klik **`Uji`** pada tiap baris (`LOT`, `BUY`, `SELL`, `CLOSE`) atau klik **`Uji BUY (Lot+Buy)`**, **`Uji SELL (Lot+Sell)`**, dan **`Uji CLOSE`**.
+3. Pastikan kursor mouse bergerak halus tepat ke masing-masing tombol di MT5 tanpa salah posisi.
+
+### Tahap 2 — Uji Klik di Akun Demo
+1. Pastikan Anda berada di **Akun Demo**.
+2. Hapus centang **`Mode Aman (Hover saja)`**, isi `Lot Uji` misalnya `0.01`.
+3. Klik **`Uji BUY (Lot+Buy)`** dan periksa apakah kolom lot MT5 terisi `0.01` dan order BUY terbuka.
+4. Klik **`Uji CLOSE`** untuk memastikan posisi di tab Trade berhasil tertutup.
+
+### Tahap 3 — Mulai Pemantauan Otomatis
+1. Klik tombol **`START PEMANTAUAN (200ms)`**.
+2. Status di kanan atas berubah menjadi hijau **`RUNNING`**.
+3. Atur posisi jendela mini executor di sudut layar yang tidak menutupi panel One Click Trading maupun tombol Close MT5. Anda dapat mengatur checkbox **`Always on Top`** dan slider **`Transparansi`** sesuai kenyamanan.
+
+---
+
+## 8. Pengaman Darurat (`FAILSAFE`) & Hal Penting
+
+- **`pyautogui.FAILSAFE = True` selalu aktif**: Jika suatu saat mouse bergerak tidak sesuai keinginan, **geser kursor mouse secepatnya ke pojok kiri-atas layar `(0, 0)`**. Eksekusi klik akan dibatalkan seketika dan pemantauan otomatis berubah menjadi **`PAUSED`**.
+- **Jangan geser/ubah ukuran jendela MT5** setelah kalibrasi. Jika terpaksa mengubah tata letak MT5, lakukan kalibrasi ulang sebelum klik `START`.
+- **Jangan tutup jendela MT5 dengan aplikasi lain** di area tombol `LOT`, `BUY`, `SELL`, atau `CLOSE`.
+- **Jika menjalankan lebih dari 1 chart**, bedakan `InpSignalFile` pada masing-masing chart (atau jalankan 1 instance executor per chart/folder) agar sinyal antar simbol tidak tertukar.
+
+---
+
+## 9. Mengganti Logika Analisa Sinyal
+
+Jika suatu saat Anda ingin mengganti strategi analisa (misalnya menjadi persilangan 2 Moving Average, RSI, atau strategi lain):
+1. Buka `ea/NonAuto_Akun2.mq5`.
+2. Ubah logika di fungsi **`EvaluasiAnalisaEntry(...)`** (atau di dalam `OnTick()`).
+3. Tetap panggil **`KirimSinyal("BUY", lot)`**, **`KirimSinyal("SELL", lot)`**, atau **`KirimSinyal("CLOSE", 0)`** — seluruh mekanisme penulisan file, anti-spam per candle, dan eksekutor klik Python akan langsung bekerja tanpa perlu diubah.
+4. Compile ulang di MetaEditor.
+
+---
+
+## 10. Troubleshooting
+
+| Gejala | Penyebab & Solusi |
+| --- | --- |
+| Log menampilkan `PermissionError` | Terjadi saat Python membaca tepat di milidetik MT5 sedang menulis `sinyal.txt`. Kondisi ini normal; aplikasi otomatis mencoba ulang `200ms` berikutnya. |
+| Klik mouse meleset beberapa puluh pixel | Pastikan skala tampilan Windows tidak berubah setelah kalibrasi dan MT5 tidak digeser. `main.py` sudah mengaktifkan Per-Monitor DPI Awareness agar koordinat selalu 1:1. |
+| Lot di MT5 berubah menjadi angka aneh (mis. `0.010.05`) | Pastikan titik koordinat `LOT` tepat di dalam kotak angka input One Click Trading agar fokus dan `Ctrl+A` → `Backspace` membersihkan nilai lama sebelum mengetik nilai baru. |
+| EA tidak memicu Martingale / Close padahal posisi sudah terbuka di MT5 | Pastikan `InpMagicNumber = 0` pada input EA (karena order hasil klik One Click Trading memakai Magic Number `0`) atau set `InpFilterMagic = false`. |
+| Tombol `START` memunculkan peringatan *Path Sinyal Kosong* | Hubungkan path `MQL5\Files\sinyal.txt` terlebih dahulu lewat **`Auto MT5`** atau **`Pilih Folder`**. |
+| Aplikasi ditutup paksa / PC sleep | Nonaktifkan *Sleep/Screen Lock* pada Windows VPS/PC saat sistem dijalankan agar MT5 dan area layar tetap aktif. |

@@ -1,0 +1,27 @@
+{
+  "signal_file_path": "C:\\Users\\ICT\\AppData\\Roaming\\MetaQuotes\\Terminal\\D0E8209F77C8CF37AD8BF550E51FF075\\MQL5\\Files\\sinyal.txt",
+  "poll_interval_ms": 200,
+  "mouse_move_duration": 0.28,
+  "click_delay_sec": 0.08,
+  "type_interval_sec": 0.03,
+  "window_alpha": 1.0,
+  "always_on_top": true,
+  "coordinates": {
+    "LOT": {
+      "x": 2365,
+      "y": -1310
+    },
+    "BUY": {
+      "x": 2450,
+      "y": -1272
+    },
+    "SELL": {
+      "x": 2283,
+      "y": -1271
+    },
+    "CLOSE": {
+      "x": 3346,
+      "y": -805
+    }
+  }
+}

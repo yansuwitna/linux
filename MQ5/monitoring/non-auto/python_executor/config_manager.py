@@ -1,0 +1,124 @@
+"""Manajemen konfigurasi JSON dan deteksi path MQL5\\Files\\sinyal.txt."""
+
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+COORDINATE_KEYS = ("LOT", "BUY", "SELL", "CLOSE")
+
+DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
+
+DEFAULT_CONFIG: dict[str, Any] = {
+    "signal_file_path": "",
+    "poll_interval_ms": 200,
+    "mouse_move_duration": 0.28,
+    "click_delay_sec": 0.08,
+    "type_interval_sec": 0.03,
+    "window_alpha": 0.92,
+    "always_on_top": True,
+    "coordinates": {
+        "LOT": None,
+        "BUY": None,
+        "SELL": None,
+        "CLOSE": None,
+    },
+}
+
+
+def _normalize_coordinate(value: Any) -> dict[str, int] | None:
+    """Validasi dan normalisasi format koordinat {x, y} atau None."""
+    if not isinstance(value, dict):
+        return None
+    if "x" not in value or "y" not in value:
+        return None
+    try:
+        return {"x": int(value["x"]), "y": int(value["y"])}
+    except (TypeError, ValueError):
+        return None
+
+
+def load_config(config_path: Path | str = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
+    """Muat config.json dan gabungkan dengan nilai default jika ada field yang kurang."""
+    path = Path(config_path)
+    merged = copy.deepcopy(DEFAULT_CONFIG)
+
+    if not path.exists():
+        save_config(merged, path)
+        return merged
+
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return merged
+
+    if not isinstance(raw, dict):
+        return merged
+
+    for key in (
+        "signal_file_path",
+        "poll_interval_ms",
+        "mouse_move_duration",
+        "click_delay_sec",
+        "type_interval_sec",
+        "window_alpha",
+        "always_on_top",
+    ):
+        if key in raw:
+            merged[key] = raw[key]
+
+    merged["signal_file_path"] = str(merged["signal_file_path"] or "").strip()
+    merged["poll_interval_ms"] = max(50, int(merged["poll_interval_ms"]))
+    merged["mouse_move_duration"] = max(0.05, float(merged["mouse_move_duration"]))
+    merged["click_delay_sec"] = max(0.02, float(merged["click_delay_sec"]))
+    merged["type_interval_sec"] = max(0.01, float(merged["type_interval_sec"]))
+    merged["window_alpha"] = min(1.0, max(0.35, float(merged["window_alpha"])))
+    merged["always_on_top"] = bool(merged["always_on_top"])
+
+    raw_coords = raw.get("coordinates", {})
+    if isinstance(raw_coords, dict):
+        for name in COORDINATE_KEYS:
+            merged["coordinates"][name] = _normalize_coordinate(raw_coords.get(name))
+
+    return merged
+
+
+def save_config(config: dict[str, Any], config_path: Path | str = DEFAULT_CONFIG_PATH) -> None:
+    """Simpan konfigurasi ke config.json secara atomik agar file tidak korup."""
+    path = Path(config_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp_path, path)
+
+
+def detect_mt5_signal_paths(filename: str = "sinyal.txt") -> list[str]:
+    """Cari folder MQL5\\Files milik MetaTrader 5 di AppData Windows."""
+    appdata = os.environ.get("APPDATA", "")
+    if not appdata:
+        return []
+
+    terminal_root = Path(appdata) / "MetaQuotes" / "Terminal"
+    if not terminal_root.is_dir():
+        return []
+
+    candidates: list[tuple[bool, float, str]] = []
+    for entry in terminal_root.iterdir():
+        if not entry.is_dir():
+            continue
+        files_dir = entry / "MQL5" / "Files"
+        if files_dir.is_dir():
+            signal_file = files_dir / filename
+            exists_flag = signal_file.is_file()
+            try:
+                mtime = files_dir.stat().st_mtime
+            except OSError:
+                mtime = 0.0
+            candidates.append((exists_flag, mtime, str(signal_file)))
+
+    # Prioritaskan folder yang sudah memiliki sinyal.txt, lalu yang paling baru diakses
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [item[2] for item in candidates]

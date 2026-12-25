@@ -10,12 +10,14 @@
 
 //--- Input Parameters
 input group "=== Pengaturan Transaksi ==="
-input double InpLot                = 0.01;   // Lot Awal
-input double InpJarakTransaksi     = 100.0;  // Jarak Antar Transaksi (Points)
-input double InpModal              = 1000.0; // Modal Awal (USD)
-input double InpMartingale         = 1.5;    // Martingale (Pengali Lot)
-input double InpPengaliJarak       = 1.2;    // Pengali Jarak Antar Transaksi
-input bool   InpReverseSignal      = false;  // Balik Arah Transaksi (Reverse)
+input double InpLot                  = 0.01;   // Lot Awal
+input double InpJarakTransaksi       = 100.0;  // Jarak Antar Transaksi (Points)
+input double InpModal                = 1000.0; // Modal Awal (USD)
+input double InpPersentaseKeuntungan = 1.0;    // Target Keuntungan Berjalan (% Modal, 0=Off)
+input bool   InpTungguCandleBaru     = true;   // Tunggu Candle Baru Setelah Close %
+input double InpMartingale           = 1.5;    // Martingale (Pengali Lot)
+input double InpPengaliJarak         = 1.2;    // Pengali Jarak Antar Transaksi
+input bool   InpReverseSignal        = false;  // Balik Arah Transaksi (Reverse)
 
 input group "=== Pengaturan Indikator ==="
 input int    InpBBPeriod           = 20;     // Bollinger Bands Period
@@ -31,16 +33,26 @@ input bool   InpShowDecimals       = true;   // Tampilkan 2 Digit Desimal
 input double InpPengaliKeuntungan  = 1.0;    // Pengali Keuntungan
 
 //--- Global Variables
-CTrade trade;
-int    handleBB;
-int    handleWPR;
-string prefix = "EA_INFO_";
+CTrade   trade;
+int      handleBB;
+int      handleWPR;
+string   prefix                = "EA_INFO_";
+bool     g_closingAll          = false;
+datetime g_lastPctCloseBarTime = 0;
 
 //+------------------------------------------------------------------+
 //| Expert initialization function                                   |
 //+------------------------------------------------------------------+
 int OnInit()
 {
+   g_closingAll = false;
+   g_lastPctCloseBarTime = 0;
+
+   if(InpPersentaseKeuntungan < 0.0)
+      Print("Peringatan: InpPersentaseKeuntungan < 0, fitur close persentase dinonaktifkan.");
+   else if(InpPersentaseKeuntungan > 0.0 && InpModal <= 0.0)
+      Print("Peringatan: InpModal <= 0, fitur close persentase dinonaktifkan.");
+
    trade.SetExpertMagicNumber(InpMagicNumber);
    trade.SetDeviationInPoints(InpSlippage);
 
@@ -107,7 +119,41 @@ void OnTick()
 
    GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
 
+   int    totalPositions     = buyCount + sellCount;
+   double keuntunganBerjalan = buyProfit + sellProfit;
+   double targetKeuntungan   = GetTargetKeuntunganPersen();
+
+   if(totalPositions == 0)
+      g_closingAll = false;
+
    // 1. Cek Kondisi Penutupan (Close All)
+   // Ketentuan baru: tutup semua posisi jika keuntungan berjalan >= modal * persentase keuntungan
+   if(!g_closingAll && totalPositions > 0 && targetKeuntungan > 0.0 && keuntunganBerjalan >= targetKeuntungan)
+   {
+      g_closingAll = true;
+      Print("Target persentase keuntungan tercapai! Keuntungan berjalan: ", FormatAngka(keuntunganBerjalan),
+            " >= Target (", DoubleToString(InpPersentaseKeuntungan, 2), "%): ", FormatAngka(targetKeuntungan));
+   }
+
+   if(g_closingAll)
+   {
+      CloseAllPositions();
+      GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
+      totalPositions = buyCount + sellCount;
+
+      if(totalPositions == 0)
+      {
+         g_closingAll = false;
+         g_lastPctCloseBarTime = iTime(_Symbol, _Period, 0);
+      }
+      else
+      {
+         UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
+         return;
+      }
+   }
+
+   // Ketentuan penutupan lama:
    // Transaksi SELL tertutup semua jika mendapat keuntungan dan William menyentuh garis bawah
    if(sellCount > 0 && sellProfit > 0.0 && wprVal <= InpWPRLower)
    {
@@ -123,6 +169,9 @@ void OnTick()
    }
 
    // 2. Cek Kondisi Entry Awal
+   datetime currentBarTime = iTime(_Symbol, _Period, 0);
+   bool canEntryNew = (!InpTungguCandleBaru || g_lastPctCloseBarTime == 0 || currentBarTime != g_lastPctCloseBarTime);
+
    // Ambang batas 3/4 bagian dari garis tengah ke garis atas/bawah
    double sellThreshold = middleBB + 0.75 * (upperBB - middleBB);
    double buyThreshold  = middleBB - 0.75 * (middleBB - lowerBB);
@@ -136,14 +185,14 @@ void OnTick()
    bool openBuy  = InpReverseSignal ? signalSell : signalBuy;
 
    // Entry SELL awal: hanya jika belum ada transaksi (buyCount == 0 && sellCount == 0)
-   if(buyCount == 0 && sellCount == 0 && openSell)
+   if(canEntryNew && buyCount == 0 && sellCount == 0 && openSell)
    {
       double lot = NormalizeLot(InpLot);
       trade.Sell(lot, _Symbol, bid, 0, 0, "EA Sell Awal");
    }
 
    // Entry BUY awal: hanya jika belum ada transaksi (buyCount == 0 && sellCount == 0)
-   if(buyCount == 0 && sellCount == 0 && openBuy)
+   if(canEntryNew && buyCount == 0 && sellCount == 0 && openBuy)
    {
       double lot = NormalizeLot(InpLot);
       trade.Buy(lot, _Symbol, ask, 0, 0, "EA Buy Awal");
@@ -227,9 +276,20 @@ void GetPositionsInfo(int &buyCount, int &sellCount,
 }
 
 //+------------------------------------------------------------------+
-//| Menutup semua posisi berdasarkan tipe (BUY / SELL)               |
+//| Menghitung nominal target keuntungan berjalan dari % modal       |
 //+------------------------------------------------------------------+
-void CloseAllByType(ENUM_POSITION_TYPE posType)
+double GetTargetKeuntunganPersen()
+{
+   if(InpModal <= 0.0 || InpPersentaseKeuntungan <= 0.0)
+      return(0.0);
+
+   return(InpModal * (InpPersentaseKeuntungan / 100.0));
+}
+
+//+------------------------------------------------------------------+
+//| Menutup posisi EA (semua tipe atau tipe tertentu)                |
+//+------------------------------------------------------------------+
+void ClosePositions(bool filterByType, ENUM_POSITION_TYPE posType = POSITION_TYPE_BUY)
 {
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
@@ -238,7 +298,7 @@ void CloseAllByType(ENUM_POSITION_TYPE posType)
 
       if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
       if(PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
-      if(PositionGetInteger(POSITION_TYPE) != posType) continue;
+      if(filterByType && PositionGetInteger(POSITION_TYPE) != posType) continue;
 
       if(!trade.PositionClose(ticket))
       {
@@ -247,6 +307,22 @@ void CloseAllByType(ENUM_POSITION_TYPE posType)
                " | Deskripsi: ", trade.ResultRetcodeDescription());
       }
    }
+}
+
+//+------------------------------------------------------------------+
+//| Menutup semua posisi berdasarkan tipe (BUY / SELL)               |
+//+------------------------------------------------------------------+
+void CloseAllByType(ENUM_POSITION_TYPE posType)
+{
+   ClosePositions(true, posType);
+}
+
+//+------------------------------------------------------------------+
+//| Menutup semua posisi terbuka milik EA                            |
+//+------------------------------------------------------------------+
+void CloseAllPositions()
+{
+   ClosePositions(false);
 }
 
 //+------------------------------------------------------------------+
@@ -341,13 +417,17 @@ void UpdateChartInfo(int buyCount, int sellCount,
    else if(buyCount > 0)                  jenisTransaksi = "BUY";
    else if(sellCount > 0)                 jenisTransaksi = "SELL";
 
-   int    jmlTransaksi   = buyCount + sellCount;
-   double totalLot       = buyLot + sellLot;
-   double keuntunganGrup = buyProfit + sellProfit;
+   int    jmlTransaksi     = buyCount + sellCount;
+   double totalLot         = buyLot + sellLot;
+   double keuntunganGrup   = buyProfit + sellProfit;
+   double targetKeuntungan = GetTargetKeuntunganPersen();
+   string targetText       = (targetKeuntungan > 0.0)
+                             ? (FormatAngka(targetKeuntungan) + " (" + DoubleToString(InpPersentaseKeuntungan, 2) + "%)")
+                             : "Nonaktif";
 
    // Background panel
    string bgName = prefix + "BG";
-   int panelX = 10, panelY = 20, panelW = 340, panelH = 173;
+   int panelX = 10, panelY = 20, panelW = 360, panelH = 191;
    if(ObjectFind(0, bgName) < 0)
    {
       ObjectCreate(0, bgName, OBJ_RECTANGLE_LABEL, 0, 0, 0);
@@ -366,9 +446,10 @@ void UpdateChartInfo(int buyCount, int sellCount,
    ObjectSetInteger(0, bgName, OBJPROP_YSIZE, panelH);
 
    // Warna profit dinamis
-   color totalClr = (keuntunganTotal >= 0) ? clrLimeGreen : clrTomato;
-   color realClr  = (keuntunganReal >= 0)  ? clrLimeGreen : clrTomato;
-   color grupClr  = (keuntunganGrup >= 0)  ? clrLimeGreen : clrTomato;
+   color totalClr  = (keuntunganTotal >= 0) ? clrLimeGreen : clrTomato;
+   color realClr   = (keuntunganReal >= 0)  ? clrLimeGreen : clrTomato;
+   color grupClr   = (keuntunganGrup >= 0)  ? clrLimeGreen : clrTomato;
+   color targetClr = (targetKeuntungan > 0.0) ? clrKhaki : clrSilver;
 
    int textX = panelX + 12;
    int startY = panelY + 10;
@@ -382,6 +463,7 @@ void UpdateChartInfo(int buyCount, int sellCount,
    SetLabel("L5", StringFormat("Jml Transaksi    : %d (B:%d | S:%d)", jmlTransaksi, buyCount, sellCount), textX, startY + stepY * 5);
    SetLabel("L6", StringFormat("Lot Digunakan    : %.2f", totalLot), textX, startY + stepY * 6);
    SetLabel("L7", "Keuntungan Grup  : " + FormatAngka(keuntunganGrup) + " (B:" + FormatAngka(buyProfit) + " | S:" + FormatAngka(sellProfit) + ")", textX, startY + stepY * 7, grupClr);
+   SetLabel("L8", "Target Profit %  : " + targetText, textX, startY + stepY * 8, targetClr);
 
    ChartRedraw(0);
 }
