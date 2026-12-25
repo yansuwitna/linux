@@ -40,8 +40,10 @@ def parse_signal_line(raw_text: str) -> tuple[str, float]:
         if len(parts) > 1 and parts[1]:
             try:
                 lot_val = float(parts[1])
-            except ValueError:
-                lot_val = 0.0
+            except ValueError as exc:
+                raise ValueError(f"Jumlah klik CLOSE tidak valid: '{parts[1]}'.") from exc
+            if lot_val < 0.0:
+                raise ValueError(f"Jumlah klik CLOSE tidak boleh negatif (diterima: {lot_val}).")
         return action, lot_val
 
     if len(parts) < 2 or not parts[1]:
@@ -144,9 +146,23 @@ class MouseExecutor:
 
             if action_upper == "CLOSE":
                 close_xy = self._validate_coord(coords, "CLOSE")
-                self._click_point(close_xy, move_duration, hover_only=hover_only)
-                mode_tag = "HOVER" if hover_only else "KLIK"
-                return f"{mode_tag} CLOSE di {close_xy}"
+                requested_clicks = int(round(lot))
+                clicks = 1 if requested_clicks <= 0 else requested_clicks
+                max_clicks = max(1, int(config.get("max_close_clicks", 20)))
+                clicks = min(clicks, max_clicks)
+                close_interval = max(0.05, float(config.get("close_click_interval_sec", 0.35)))
+
+                self._move_smooth(close_xy[0], close_xy[1], move_duration)
+                if hover_only:
+                    return f"HOVER CLOSE ({clicks}x) di {close_xy}"
+
+                for idx in range(clicks):
+                    if idx > 0:
+                        time.sleep(close_interval)
+                        self._move_smooth(close_xy[0], close_xy[1], min(0.05, move_duration))
+                    pyautogui.click()
+
+                return f"KLIK CLOSE {clicks}x di {close_xy}"
 
             raise ValueError(f"Aksi tidak didukung: {action}")
 

@@ -18,6 +18,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "mouse_move_duration": 0.28,
     "click_delay_sec": 0.08,
     "type_interval_sec": 0.03,
+    "close_click_interval_sec": 0.35,
+    "max_close_clicks": 20,
     "window_alpha": 0.92,
     "always_on_top": True,
     "coordinates": {
@@ -64,6 +66,8 @@ def load_config(config_path: Path | str = DEFAULT_CONFIG_PATH) -> dict[str, Any]
         "mouse_move_duration",
         "click_delay_sec",
         "type_interval_sec",
+        "close_click_interval_sec",
+        "max_close_clicks",
         "window_alpha",
         "always_on_top",
     ):
@@ -75,6 +79,8 @@ def load_config(config_path: Path | str = DEFAULT_CONFIG_PATH) -> dict[str, Any]
     merged["mouse_move_duration"] = max(0.05, float(merged["mouse_move_duration"]))
     merged["click_delay_sec"] = max(0.02, float(merged["click_delay_sec"]))
     merged["type_interval_sec"] = max(0.01, float(merged["type_interval_sec"]))
+    merged["close_click_interval_sec"] = max(0.05, float(merged["close_click_interval_sec"]))
+    merged["max_close_clicks"] = max(1, int(merged["max_close_clicks"]))
     merged["window_alpha"] = min(1.0, max(0.35, float(merged["window_alpha"])))
     merged["always_on_top"] = bool(merged["always_on_top"])
 

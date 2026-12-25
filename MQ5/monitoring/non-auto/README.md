@@ -111,11 +111,11 @@ EA menulis file ke folder `MQL5\Files\` milik masing-masing terminal MT5. Agar P
 1. Atur tampilan MT5 sehingga terlihat jelas:
    - Panel **One Click Trading** (`Alt + T`): kotak **LOT**, tombol **BUY**, dan tombol **SELL**.
    - Tombol **CLOSE**: arahkan ke tombol **`×` (Close)** pada baris posisi pertama di tab **Toolbox → Trade** (`Ctrl + T`), atau tombol *Close All* pada panel chart Anda.
-     *(Catatan: pada baris pertama tab Trade, jika posisi ke-1 ditutup, posisi ke-2 otomatis naik ke koordinat yang sama, dan EA akan mengirim ulang `CLOSE,0` setelah cooldown jika masih ada sisa posisi Martingale).*
+     *(Catatan: pada baris pertama tab Trade dengan `InpCloseBeruntun = true`, EA mengirim jumlah posisi mis. `CLOSE,3` sehingga Python otomatis mengklik `×` secara beruntun untuk menutup seluruh posisi Martingale).*
 2. Di Python Executor, klik **`Set Koordinat`** pada baris **`LOT`**, lalu segera arahkan kursor mouse tepat ke tengah kotak input Lot di MT5 selama hitung mundur **3 detik**. Koordinat otomatis tersimpan ke `config.json`.
 3. Ulangi langkah yang sama untuk **`BUY`**, **`SELL`**, dan **`CLOSE`**.
 4. **Uji Aman Terlebih Dahulu**:
-   - Centang **`Mode Aman (Hover saja)`**.
+   - Centang **`Mode Aman (Hover)`**.
    - Klik **`Uji BUY (Lot+Buy)`**, **`Uji SELL (Lot+Sell)`**, dan **`Uji CLOSE`** untuk memastikan kursor bergerak halus menuju titik yang tepat tanpa melakukan klik sungguhan.
 5. Jika posisi kursor sudah akurat, hapus centang *Mode Aman* bila ingin uji klik asli (sebaiknya di **Akun Demo** terlebih dahulu), lalu klik **`START PEMANTAUAN (200ms)`**.
 

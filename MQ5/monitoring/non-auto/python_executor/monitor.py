@@ -128,7 +128,7 @@ class SignalMonitor:
             self._on_log("ERROR", f"Format sinyal tidak valid ({stripped}): {exc}")
             return
 
-        display_signal = f"{action},{format_lot(lot)}" if action != "CLOSE" else "CLOSE,0"
+        display_signal = f"CLOSE,{int(round(lot))}" if action == "CLOSE" else f"{action},{format_lot(lot)}"
         self._on_log("INFO", f"Sinyal diterima & file dihapus: {display_signal}")
 
         try:

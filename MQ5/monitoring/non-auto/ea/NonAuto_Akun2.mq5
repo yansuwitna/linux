@@ -25,12 +25,12 @@ enum ENUM_MATA_UANG_MODE
 //--- Input Parameters
 input group "=== Pengaturan Transaksi (Adopsi akun2.mq5) ==="
 input double InpLot                  = 0.01;   // Lot Awal
-input double InpJarakTransaksi       = 100.0;  // Jarak Antar Transaksi (Points)
-input double InpModal                = 1000.0; // Modal Awal (Sesuai Mata Uang Akun)
+input double InpJarakTransaksi       = 1000.0;  // Jarak Antar Transaksi (Points)
+input double InpModal                = 100000.0; // Modal Awal (Sesuai Mata Uang Akun)
 input double InpPersentaseKeuntungan = 1.0;    // Target Keuntungan Berjalan (% Modal, 0=Off)
 input bool   InpTungguCandleBaru     = true;   // Tunggu Candle Baru Setelah Close %
-input double InpMartingale           = 1.5;    // Martingale (Pengali Lot)
-input double InpPengaliJarak         = 1.2;    // Pengali Jarak Antar Transaksi
+input double InpMartingale           = 2;    // Martingale (Pengali Lot)
+input double InpPengaliJarak         = 1;    // Pengali Jarak Antar Transaksi
 input bool   InpReverseSignal        = false;  // Balik Arah Transaksi (Reverse)
 
 input group "=== Pengaturan Indikator (Adopsi akun2.mq5) ==="
@@ -41,14 +41,16 @@ input double InpWPRUpper             = -20.0;  // Williams' %R Garis Atas
 input double InpWPRLower             = -80.0;  // Williams' %R Garis Bawah
 
 input group "=== Pengaturan Sinyal File (Non-Auto) ==="
-input string InpSignalFile           = "sinyal.txt"; // Nama File Sinyal (di MQL5\Files\)
-input bool   InpSatuSinyalPerCandle  = true;         // Proteksi Entry 1x Per Candle
-input bool   InpSatuClosePerCandle   = false;        // Batasi Sinyal CLOSE 1x Per Candle
-input int    InpCooldownDetik        = 5;            // Cooldown Minimum Antar Sinyal (Detik)
+input string InpSignalFile            = "sinyal.txt"; // Nama File Sinyal (di MQL5\Files\)
+input bool   InpSatuSinyalPerCandle   = true;         // Proteksi Entry Awal 1x Per Candle
+input bool   InpMartingaleSatuPerCandle = false;      // Batasi Martingale 1x Per Candle
+input bool   InpSatuClosePerCandle    = false;        // Batasi Sinyal CLOSE 1x Per Candle
+input int    InpCooldownDetik         = 3;            // Cooldown Minimum Antar Sinyal (Detik)
+input bool   InpCloseBeruntun         = true;         // Kirim Jumlah Posisi di CLOSE (Klik Beruntun)
 
 input group "=== Pengaturan Lainnya ==="
-input bool                InpFilterMagic       = true;               // Filter Magic Number (True = Hanya Magic di Bawah)
-input ulong               InpMagicNumber       = 0;                  // Magic Number (0 = Order One Click / Manual)
+input bool                InpFilterMagic       = false;              // Filter Magic Number (False = Semua Posisi Simbol Ini)
+input ulong               InpMagicNumber       = 0;                  // Magic Number (Dipakai jika InpFilterMagic = true)
 input ENUM_MATA_UANG_MODE InpMataUang          = MATA_UANG_OTOMATIS; // Mata Uang (Otomatis = Sesuai Akun MT5)
 input bool                InpShowDecimals      = true;               // Tampilkan Digit Desimal Mata Uang
 input double              InpPengaliKeuntungan = 1.0;                // Pengali Keuntungan
@@ -61,7 +63,7 @@ input color            InpBearColor          = clrRed;            // Warna Candl
 input bool             InpTampilkanIndikator = true;              // Tambah BB & Williams %R ke Grafik
 input ENUM_BASE_CORNER InpPanelCorner        = CORNER_LEFT_UPPER; // Sudut Acuan Panel Informasi
 input int              InpPanelX             = 10;                // Geser Horizontal Panel X (Pixel)
-input int              InpPanelY             = 95;                // Geser Vertikal Panel Y (Pixel)
+input int              InpPanelY             = 120;                // Geser Vertikal Panel Y (Pixel)
 
 //--- Global Variables
 int      handleBB              = INVALID_HANDLE;
@@ -70,6 +72,8 @@ string   g_bbShortName         = "";
 string   g_wprShortName        = "";
 string   prefix                = "EA_NONAUTO_";
 bool     g_closingAll          = false;
+bool     g_closingBuyWPR       = false;
+bool     g_closingSellWPR      = false;
 datetime g_lastPctCloseBarTime = 0;
 
 //--- Anti-Spam & Status Sinyal
@@ -87,6 +91,8 @@ string   g_lastSignalText      = "Belum Ada";
 int OnInit()
 {
    g_closingAll          = false;
+   g_closingBuyWPR       = false;
+   g_closingSellWPR      = false;
    g_lastPctCloseBarTime = 0;
    g_lastSignalBarTime   = 0;
    g_entrySentThisCandle = false;
@@ -138,6 +144,22 @@ int OnInit()
    double buyLot = 0.0, sellLot = 0.0;
    double lastBuyPrice = 0.0, lastSellPrice = 0.0;
    GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
+
+   if(InpFilterMagic && (buyCount + sellCount) == 0)
+   {
+      int symPositions = 0;
+      for(int i = 0; i < PositionsTotal(); i++)
+      {
+         ulong t = PositionGetTicket(i);
+         if(t != 0 && PositionGetString(POSITION_SYMBOL) == _Symbol)
+            symPositions++;
+      }
+      if(symPositions > 0)
+         Print("Peringatan: Ditemukan ", symPositions, " posisi ", _Symbol,
+               " tetapi terfilter oleh InpFilterMagic=true (InpMagicNumber=", InpMagicNumber,
+               "). Untuk order One Click Trading, ubah InpFilterMagic=false atau InpMagicNumber=0.");
+   }
+
    UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
 
    return(INIT_SUCCEEDED);
@@ -210,7 +232,10 @@ void OnTick()
    double keuntunganBerjalan = buyProfit + sellProfit;
    double targetKeuntungan   = GetTargetKeuntunganPersen();
 
-   // Reset state g_closingAll saat semua posisi berhasil ditutup oleh eksekutor Python
+   // Reset state penutupan saat posisi sudah habis tertutup oleh eksekutor Python
+   if(buyCount == 0)  g_closingBuyWPR  = false;
+   if(sellCount == 0) g_closingSellWPR = false;
+
    if(totalPositions == 0)
    {
       if(g_closingAll)
@@ -230,22 +255,37 @@ void OnTick()
 
    if(g_closingAll)
    {
-      KirimSinyal("CLOSE", 0);
+      int jmlTutup = InpCloseBeruntun ? totalPositions : 0;
+      KirimSinyal("CLOSE", jmlTutup);
       UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
       return;
    }
 
-   // Ketentuan penutupan berdasarkan Williams' %R saat profit > 0
-   if(sellCount > 0 && sellProfit > 0.0 && wprVal <= InpWPRLower)
+   // Ketentuan penutupan berdasarkan Williams' %R saat profit > 0 (dikunci hingga sisi tsb habis tertutup)
+   if(!g_closingSellWPR && sellCount > 0 && sellProfit > 0.0 && wprVal <= InpWPRLower)
    {
-      KirimSinyal("CLOSE", 0);
+      g_closingSellWPR = true;
+      Print("Syarat Close WPR SELL terpenuhi! Profit: ", FormatAngka(sellProfit), " | Jml Posisi: ", sellCount);
+   }
+
+   if(g_closingSellWPR && sellCount > 0)
+   {
+      int jmlTutup = InpCloseBeruntun ? sellCount : 0;
+      KirimSinyal("CLOSE", jmlTutup);
       UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
       return;
    }
 
-   if(buyCount > 0 && buyProfit > 0.0 && wprVal >= InpWPRUpper)
+   if(!g_closingBuyWPR && buyCount > 0 && buyProfit > 0.0 && wprVal >= InpWPRUpper)
    {
-      KirimSinyal("CLOSE", 0);
+      g_closingBuyWPR = true;
+      Print("Syarat Close WPR BUY terpenuhi! Profit: ", FormatAngka(buyProfit), " | Jml Posisi: ", buyCount);
+   }
+
+   if(g_closingBuyWPR && buyCount > 0)
+   {
+      int jmlTutup = InpCloseBeruntun ? buyCount : 0;
+      KirimSinyal("CLOSE", jmlTutup);
       UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
       return;
    }
@@ -277,7 +317,7 @@ void OnTick()
       if(bid >= lastSellPrice + requiredDistance)
       {
          double nextLot = NormalizeLot(InpLot * MathPow(InpMartingale, sellCount));
-         KirimSinyal("SELL", nextLot);
+         KirimSinyal("SELL", nextLot, !InpMartingaleSatuPerCandle);
       }
    }
 
@@ -287,7 +327,7 @@ void OnTick()
       if(ask <= lastBuyPrice - requiredDistance)
       {
          double nextLot = NormalizeLot(InpLot * MathPow(InpMartingale, buyCount));
-         KirimSinyal("BUY", nextLot);
+         KirimSinyal("BUY", nextLot, !InpMartingaleSatuPerCandle);
       }
    }
 
@@ -320,7 +360,7 @@ void EvaluasiAnalisaEntry(double ask, double bid,
 //| Menulis sinyal ke MQL5\Files\sinyal.txt dengan proteksi anti-spam|
 //| Format output: AKSI,LOT (contoh: BUY,0.05 | SELL,0.02 | CLOSE,0) |
 //+------------------------------------------------------------------+
-bool KirimSinyal(string aksi, double lot)
+bool KirimSinyal(string aksi, double lot, bool bypassCandleLock = false)
 {
    string aksiClean = aksi;
    StringTrimLeft(aksiClean);
@@ -347,8 +387,8 @@ bool KirimSinyal(string aksi, double lot)
 
    bool isClose = (aksiClean == "CLOSE");
 
-   // Proteksi: sinyal hanya ditulis satu kali per candle (anti-spam)
-   if(!isClose && InpSatuSinyalPerCandle && g_entrySentThisCandle)
+   // Proteksi: sinyal hanya ditulis satu kali per candle (kecuali jika bypass diaktifkan untuk Martingale)
+   if(!isClose && !bypassCandleLock && InpSatuSinyalPerCandle && g_entrySentThisCandle)
       return(false);
 
    if(isClose && InpSatuClosePerCandle && g_closeSentThisCandle)
@@ -376,7 +416,13 @@ bool KirimSinyal(string aksi, double lot)
    }
 
    string lotStr = "0";
-   if(!isClose)
+   if(isClose)
+   {
+      int closeClicks = (int)MathRound(lot);
+      if(closeClicks < 0) closeClicks = 0;
+      lotStr = IntegerToString(closeClicks);
+   }
+   else
    {
       double normLot = NormalizeLot(lot);
       lotStr = DoubleToString(normLot, GetLotDigits());
@@ -574,21 +620,28 @@ int GetCurrencyDigits(string cur)
    if(!InpShowDecimals)
       return(0);
 
+   if(cur == "JPY")
+      return(0);
+
+   int accDigits = -1;
    if(InpMataUang == MATA_UANG_OTOMATIS)
    {
       string accCur = AccountInfoString(ACCOUNT_CURRENCY);
       StringTrimLeft(accCur);
       StringTrimRight(accCur);
       if(accCur != "")
-      {
-         int accDigits = (int)AccountInfoInteger(ACCOUNT_CURRENCY_DIGITS);
-         if(accDigits >= 0)
-            return(MathMin(accDigits, 4));
-      }
+         accDigits = (int)AccountInfoInteger(ACCOUNT_CURRENCY_DIGITS);
    }
 
-   if(cur == "JPY")
-      return(0);
+   // Sebagian broker mengembalikan ACCOUNT_CURRENCY_DIGITS = 0 untuk USD; pastikan tetap 2 desimal
+   if(cur == "USD" || cur == "USC" || cur == "EUR" || cur == "GBP" ||
+      cur == "AUD" || cur == "CAD" || cur == "CHF" || cur == "SGD" || cur == "NZD")
+   {
+      return(accDigits >= 2 ? MathMin(accDigits, 4) : 2);
+   }
+
+   if(accDigits >= 0)
+      return(MathMin(accDigits, 4));
 
    return(2);
 }

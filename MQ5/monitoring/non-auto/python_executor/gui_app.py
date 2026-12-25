@@ -319,7 +319,7 @@ class NonAutoExecutorApp:
         tk.Entry(
             test_row,
             textvariable=self.test_lot_var,
-            width=6,
+            width=5,
             bg=BG_INPUT,
             fg=TEXT_PRIMARY,
             insertbackground=TEXT_PRIMARY,
@@ -327,12 +327,27 @@ class NonAutoExecutorApp:
             font=("Consolas", 8),
             highlightbackground=BORDER_CLR,
             highlightthickness=1,
-        ).pack(side=tk.LEFT, padx=(4, 8), ipady=2)
+        ).pack(side=tk.LEFT, padx=(4, 6), ipady=2)
+
+        tk.Label(test_row, text="Close:", bg=BG_CARD, fg=TEXT_MUTED, font=("Segoe UI", 8)).pack(side=tk.LEFT)
+        self.test_close_count_var = tk.StringVar(value="1")
+        tk.Entry(
+            test_row,
+            textvariable=self.test_close_count_var,
+            width=3,
+            bg=BG_INPUT,
+            fg=TEXT_PRIMARY,
+            insertbackground=TEXT_PRIMARY,
+            relief=tk.FLAT,
+            font=("Consolas", 8),
+            highlightbackground=BORDER_CLR,
+            highlightthickness=1,
+        ).pack(side=tk.LEFT, padx=(3, 6), ipady=2)
 
         self.hover_only_var = tk.BooleanVar(value=False)
         tk.Checkbutton(
             test_row,
-            text="Mode Aman (Hover saja)",
+            text="Mode Aman (Hover)",
             variable=self.hover_only_var,
             bg=BG_CARD,
             fg=TEXT_PRIMARY,
@@ -641,6 +656,18 @@ class NonAutoExecutorApp:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _get_test_close_count(self) -> int | None:
+        raw = self.test_close_count_var.get().strip()
+        try:
+            val = int(raw)
+        except ValueError:
+            messagebox.showwarning("Jumlah Close Tidak Valid", "Masukkan angka bulat >= 1 (mis. 1 atau 3).", parent=self.root)
+            return None
+        if val < 1:
+            messagebox.showwarning("Jumlah Close Tidak Valid", "Jumlah klik Close minimal 1.", parent=self.root)
+            return None
+        return val
+
     def _run_test_sequence(self, action: str) -> None:
         test_lot = 0.0
         if action in ("BUY", "SELL"):
@@ -648,6 +675,11 @@ class NonAutoExecutorApp:
             if parsed is None:
                 return
             test_lot = parsed
+        elif action == "CLOSE":
+            parsed_count = self._get_test_close_count()
+            if parsed_count is None:
+                return
+            test_lot = float(parsed_count)
 
         hover_only = bool(self.hover_only_var.get())
         snapshot = self.get_config_snapshot()

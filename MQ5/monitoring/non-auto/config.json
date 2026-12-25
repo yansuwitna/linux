@@ -4,7 +4,7 @@
   "mouse_move_duration": 0.28,
   "click_delay_sec": 0.08,
   "type_interval_sec": 0.03,
-  "window_alpha": 1.0,
+  "window_alpha": 0.65,
   "always_on_top": true,
   "coordinates": {
     "LOT": {
@@ -20,8 +20,8 @@
       "y": -1271
     },
     "CLOSE": {
-      "x": 3346,
-      "y": -805
+      "x": 3348,
+      "y": -635
     }
   }
 }

@@ -111,15 +111,17 @@ non-auto\start_executor.bat
 | Input | Default | Keterangan |
 | --- | --- | --- |
 | `InpSignalFile` | `sinyal.txt` | Nama file sinyal yang ditulis di folder `MQL5\Files\` |
-| `InpSatuSinyalPerCandle` | `true` | Membatasi sinyal entry/martingale maksimal 1x per candle |
+| `InpSatuSinyalPerCandle` | `true` | Membatasi sinyal **Entry Awal** maksimal 1x per candle |
+| `InpMartingaleSatuPerCandle` | `false` | Jika `false`, **Martingale** langsung berjalan begitu jarak poin & cooldown terpenuhi tanpa menunggu candle baru |
 | `InpSatuClosePerCandle` | `false` | Jika `false`, sinyal `CLOSE` boleh diulang setelah cooldown bila posisi Martingale masih tersisa |
-| `InpCooldownDetik` | `5` | Jeda minimal antar penulisan sinyal (detik) agar tidak spam saat menunggu klik Python |
+| `InpCooldownDetik` | `3` | Jeda minimal antar penulisan sinyal (detik, disarankan minimal `3` detik agar Python selesai mengklik & order masuk di MT5) |
+| `InpCloseBeruntun` | `true` | Mengirim jumlah posisi terbuka pada sinyal `CLOSE` (mis. `CLOSE,3`) agar Python mengklik `×` beruntun otomatis |
 
 #### Pengaturan Lainnya
 | Input | Default | Keterangan |
 | --- | --- | --- |
-| `InpFilterMagic` | `true` | `true` = hanya menghitung posisi dengan Magic Number sesuai `InpMagicNumber` |
-| `InpMagicNumber` | `0` | **Wajib `0`** untuk membaca order manual / One Click Trading MT5 |
+| `InpFilterMagic` | `false` | `false` = pantau semua posisi pada simbol chart ini (disarankan agar order One Click Trading selalu terbaca); `true` = hanya sesuai `InpMagicNumber` |
+| `InpMagicNumber` | `0` | Magic Number untuk order One Click Trading (`0`), hanya dipakai jika `InpFilterMagic = true` |
 | `InpMataUang` | `MATA_UANG_OTOMATIS` | Deteksi mata uang otomatis dari akun MT5 (`ACCOUNT_CURRENCY`), atau pilih manual (`USD`/`IDR`/`USC`/`EUR`/`GBP`/`JPY`) |
 | `InpShowDecimals` | `true` | Tampilkan digit desimal sesuai mata uang akun (`0` untuk JPY, `2` untuk USD/USC/EUR, dll.) |
 | `InpPengaliKeuntungan` | `1.0` | Pengali tampilan `Keuntungan Real` pada panel informasi chart |
@@ -201,21 +203,21 @@ Sebelum kalibrasi, **atur posisi dan ukuran jendela MT5 terlebih dahulu** (sebai
    - **`CLOSE`** → arahkan ke **tombol `×` (tutup posisi)** pada baris posisi paling atas di tab **Toolbox → Trade** (`Ctrl + T`), atau tombol *Close All* pada panel utilitas chart jika Anda memakainya.
 3. Saat hitung mundur selesai, koordinat `(X, Y)` otomatis disimpan ke `config.json`.
 
-> **Catatan tentang tombol `CLOSE` saat ada beberapa posisi Martingale:**
-> Jika Anda mengarahkan `CLOSE` ke tombol `×` pada baris posisi ke-1 di tab Trade, satu kali klik akan menutup posisi ke-1, lalu posisi ke-2 otomatis naik menempati koordinat baris ke-1 tersebut. Selama `InpSatuClosePerCandle = false`, EA akan menunggu `InpCooldownDetik` (default `5` detik), melihat masih ada posisi terbuka, lalu mengirim `CLOSE,0` lagi sampai semua posisi habis tertutup.
+> **Catatan tentang tombol `CLOSE` saat ada beberapa posisi Martingale (Klik Beruntun Otomatis):**
+> Jika Anda mengarahkan `CLOSE` ke tombol `×` pada baris posisi ke-1 di tab Trade dan `InpCloseBeruntun = true` (default), EA otomatis menulis jumlah posisi pada sinyal (mis. `CLOSE,3` untuk 3 posisi). Python akan langsung mengklik titik `×` tersebut **3 kali berturut-turut** dengan jeda `close_click_interval_sec` (`0.35` detik di `config.json`, maksimal `max_close_clicks = 20`) sehingga seluruh posisi langsung tertutup sekaligus. Jika masih ada posisi tersisa akibat ping broker lambat, EA mengirim ulang sisa jumlahnya setelah `InpCooldownDetik`. *(Bila Anda memakai tombol Close All 1-klik di chart, ubah `InpCloseBeruntun = false` atau set `max_close_clicks = 1`).*
 
 ---
 
 ## 7. Uji Coba & Menjalankan Eksekutor
 
 ### Tahap 1 — Uji Gerak Tanpa Klik (Aman)
-1. Centang **`Mode Aman (Hover saja)`**.
-2. Klik **`Uji`** pada tiap baris (`LOT`, `BUY`, `SELL`, `CLOSE`) atau klik **`Uji BUY (Lot+Buy)`**, **`Uji SELL (Lot+Sell)`**, dan **`Uji CLOSE`**.
+1. Centang **`Mode Aman (Hover)`**.
+2. Klik **`Uji`** pada tiap baris (`LOT`, `BUY`, `SELL`, `CLOSE`) atau klik **`Uji BUY (Lot+Buy)`**, **`Uji SELL (Lot+Sell)`**, dan **`Uji CLOSE`** (kolom `Close:` dapat diisi `1`, `3`, dst. untuk menguji jumlah klik beruntun).
 3. Pastikan kursor mouse bergerak halus tepat ke masing-masing tombol di MT5 tanpa salah posisi.
 
 ### Tahap 2 — Uji Klik di Akun Demo
 1. Pastikan Anda berada di **Akun Demo**.
-2. Hapus centang **`Mode Aman (Hover saja)`**, isi `Lot Uji` misalnya `0.01`.
+2. Hapus centang **`Mode Aman (Hover)`**, isi `Lot Uji` misalnya `0.01` dan `Close:` misalnya `1` (atau `2` jika ingin uji klik beruntun).
 3. Klik **`Uji BUY (Lot+Buy)`** dan periksa apakah kolom lot MT5 terisi `0.01` dan order BUY terbuka.
 4. Klik **`Uji CLOSE`** untuk memastikan posisi di tab Trade berhasil tertutup.
 
@@ -252,6 +254,6 @@ Jika suatu saat Anda ingin mengganti strategi analisa (misalnya menjadi persilan
 | Log menampilkan `PermissionError` | Terjadi saat Python membaca tepat di milidetik MT5 sedang menulis `sinyal.txt`. Kondisi ini normal; aplikasi otomatis mencoba ulang `200ms` berikutnya. |
 | Klik mouse meleset beberapa puluh pixel | Pastikan skala tampilan Windows tidak berubah setelah kalibrasi dan MT5 tidak digeser. `main.py` sudah mengaktifkan Per-Monitor DPI Awareness agar koordinat selalu 1:1. |
 | Lot di MT5 berubah menjadi angka aneh (mis. `0.010.05`) | Pastikan titik koordinat `LOT` tepat di dalam kotak angka input One Click Trading agar fokus dan `Ctrl+A` → `Backspace` membersihkan nilai lama sebelum mengetik nilai baru. |
-| EA tidak memicu Martingale / Close padahal posisi sudah terbuka di MT5 | Pastikan `InpMagicNumber = 0` pada input EA (karena order hasil klik One Click Trading memakai Magic Number `0`) atau set `InpFilterMagic = false`. |
+| EA tidak memicu Martingale / Close dan terus mengirim `SELL,0.01` / `BUY,0.01` | MT5 menyimpan input lama (`InpMagicNumber != 0` atau `InpFilterMagic = true`) saat EA di-compile ulang di chart yang sudah terpasang. Set **`InpFilterMagic = false`** (atau tekan **Reset** di tab Inputs `F7`), lalu cek panel info grafik memastikan `Jml Transaksi` terbaca `> 0`. Pastikan juga `InpMartingale` × `InpLot` ≥ `lotStep` (mis. dengan `InpLot = 0.01`, pakai `InpMartingale = 2.0`, karena `0.01 × 1.5` dibulatkan ke bawah menjadi `0.01`). |
 | Tombol `START` memunculkan peringatan *Path Sinyal Kosong* | Hubungkan path `MQL5\Files\sinyal.txt` terlebih dahulu lewat **`Auto MT5`** atau **`Pilih Folder`**. |
 | Aplikasi ditutup paksa / PC sleep | Nonaktifkan *Sleep/Screen Lock* pada Windows VPS/PC saat sistem dijalankan agar MT5 dan area layar tetap aktif. |
