@@ -1,4 +1,4 @@
-"""Background thread pemantau file sinyal.txt setiap 200ms."""
+"""Background thread pemantau file sinyal.txt setiap 200ms dan loop CLOSE_START/CLOSE_STOP."""
 
 from __future__ import annotations
 
@@ -34,6 +34,11 @@ class SignalMonitor:
         self._thread: threading.Thread | None = None
         self._empty_reads = 0
 
+        # State untuk mode CLOSE_START -> klik beruntun -> CLOSE_STOP
+        self._closing_active = False
+        self._closing_started_at = 0.0
+        self._closing_clicks_done = 0
+
     def start_thread(self) -> None:
         """Mulai daemon thread pemantau (kondisi awal pause sampai start() dipanggil)."""
         if self._thread is not None and self._thread.is_alive():
@@ -48,7 +53,9 @@ class SignalMonitor:
         self._running_event.set()
 
     def pause_monitoring(self) -> None:
-        """Jeda pemantauan sinyal."""
+        """Jeda pemantauan sinyal dan hentikan loop close jika sedang berjalan."""
+        self._closing_active = False
+        self._closing_clicks_done = 0
         self._running_event.clear()
 
     def is_running(self) -> bool:
@@ -57,6 +64,8 @@ class SignalMonitor:
 
     def stop(self) -> None:
         """Hentikan thread pemantau secara bersih saat aplikasi ditutup."""
+        self._closing_active = False
+        self._closing_clicks_done = 0
         self._running_event.clear()
         self._stop_event.set()
         if self._thread is not None and self._thread.is_alive():
@@ -65,6 +74,7 @@ class SignalMonitor:
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
             if not self._running_event.is_set():
+                self._closing_active = False
                 time.sleep(0.1)
                 continue
 
@@ -75,15 +85,60 @@ class SignalMonitor:
             if signal_path and os.path.isfile(signal_path):
                 self._process_signal_file(signal_path, config)
 
-            # Tunggu sesuai interval (default 200ms) sambil tetap responsif terhadap stop
-            self._stop_event.wait(interval_sec)
+            if not self._running_event.is_set() or self._stop_event.is_set():
+                continue
+
+            if self._closing_active:
+                self._step_continuous_close(config)
+                close_interval = max(0.08, float(config.get("close_click_interval_sec", 0.35)))
+                self._stop_event.wait(close_interval)
+            else:
+                self._stop_event.wait(interval_sec)
+
+    def _step_continuous_close(self, config: dict[str, Any]) -> None:
+        max_clicks = max(1, int(config.get("max_close_clicks", 20)))
+        max_duration = max(2.0, float(config.get("max_close_duration_sec", 15.0)))
+
+        if self._closing_clicks_done >= max_clicks or (time.monotonic() - self._closing_started_at) >= max_duration:
+            clicks_total = self._closing_clicks_done
+            self._closing_active = False
+            self._closing_clicks_done = 0
+            self._on_signal_status("CLOSE_START,0", f"Batas Pengaman ({clicks_total}x)")
+            self._on_log(
+                "WARN",
+                f"Batas pengaman penutupan tercapai ({clicks_total} klik / {max_duration:.1f}s); menunggu konfirmasi EA.",
+            )
+            return
+
+        try:
+            is_first = self._closing_clicks_done == 0
+            detail = self._executor.click_close_once(config, smooth=is_first, hover_only=False)
+            self._closing_clicks_done += 1
+            self._on_signal_status("CLOSE_START,0", f"Menutup ({self._closing_clicks_done}x)")
+            self._on_log("OK", f"{detail} [#{self._closing_clicks_done}]")
+        except pyautogui.FailSafeException:
+            self._closing_active = False
+            self._closing_clicks_done = 0
+            self.pause_monitoring()
+            self._on_signal_status("CLOSE_START,0", "FAILSAFE STOP")
+            self._on_failsafe("FAILSAFE AKTIF (mouse di pojok kiri-atas)! Pemantauan dijeda otomatis.")
+        except ValueError as exc:
+            self._closing_active = False
+            self._closing_clicks_done = 0
+            self._on_signal_status("CLOSE_START,0", "Koordinat Belum Siap")
+            self._on_log("ERROR", str(exc))
+        except Exception as exc:  # pragma: no cover - pengaman runtime Windows
+            self._closing_active = False
+            self._closing_clicks_done = 0
+            self._on_signal_status("CLOSE_START,0", "Gagal Eksekusi")
+            self._on_log("ERROR", f"Error saat eksekusi CLOSE beruntun: {exc}")
 
     def _process_signal_file(self, signal_path: str, config: dict[str, Any]) -> None:
         try:
             with open(signal_path, "r", encoding="utf-8-sig") as f:
                 raw_content = f.read()
         except PermissionError:
-            # File sedang dikunci/ditulis oleh MT5; lewati siklus ini dan coba lagi 200ms berikutnya
+            # File sedang dikunci/ditulis oleh MT5; lewati siklus ini dan coba lagi siklus berikutnya
             self._on_log("WARN", "File sinyal sedang ditulis MT5 (PermissionError), menunggu siklus berikutnya...")
             return
         except FileNotFoundError:
@@ -95,7 +150,6 @@ class SignalMonitor:
         stripped = raw_content.replace("\ufeff", "").replace("\x00", "").strip()
         if not stripped:
             self._empty_reads += 1
-            # Jika file baru dibuat kosong oleh MT5, tunggu 1 siklus; jika masih kosong, hapus agar tidak macet
             if self._empty_reads < 2:
                 return
             self._empty_reads = 0
@@ -107,12 +161,10 @@ class SignalMonitor:
 
         self._empty_reads = 0
 
-        # Parse sebelum hapus? Lebih aman: parse dulu untuk validasi, lalu HAPUS file sebelum klik mouse!
-        # Tetap hapus walaupun format rusak agar tidak memicu loop error terus-menerus.
+        # Hapus file sinyal SEBELUM eksekusi klik agar tidak pernah dieksekusi dua kali
         try:
             os.remove(signal_path)
         except PermissionError:
-            # Jangan eksekusi sebelum file berhasil dihapus agar tidak pernah terjadi eksekusi ganda
             self._on_log("WARN", "File sinyal masih dikunci saat akan dihapus, menunda eksekusi...")
             return
         except FileNotFoundError:
@@ -127,6 +179,28 @@ class SignalMonitor:
             self._on_signal_status(stripped, f"Error: {exc}")
             self._on_log("ERROR", f"Format sinyal tidak valid ({stripped}): {exc}")
             return
+
+        if action == "CLOSE_START":
+            self._closing_active = True
+            self._closing_started_at = time.monotonic()
+            self._closing_clicks_done = 0
+            self._on_signal_status("CLOSE_START,0", "Menutup Beruntun...")
+            self._on_log("INFO", "CLOSE_START diterima: mulai klik beruntun hingga CLOSE_STOP.")
+            return
+
+        if action == "CLOSE_STOP":
+            clicks_total = self._closing_clicks_done
+            was_closing = self._closing_active
+            self._closing_active = False
+            self._closing_clicks_done = 0
+            status_msg = f"Selesai ({clicks_total}x klik)" if was_closing else "Dihentikan"
+            self._on_signal_status("CLOSE_STOP,0", status_msg)
+            self._on_log("OK", f"CLOSE_STOP diterima: penutupan berhenti ({clicks_total}x klik).")
+            return
+
+        # Jika sinyal normal masuk, pastikan state closing lama tidak aktif
+        self._closing_active = False
+        self._closing_clicks_done = 0
 
         display_signal = f"CLOSE,{int(round(lot))}" if action == "CLOSE" else f"{action},{format_lot(lot)}"
         self._on_log("INFO", f"Sinyal diterima & file dihapus: {display_signal}")

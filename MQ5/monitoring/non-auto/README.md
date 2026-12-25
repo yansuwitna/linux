@@ -18,6 +18,7 @@ non-auto/
 │   ├── monitor.py              # Thread pemantau sinyal.txt tiap 200ms
 │   ├── executor.py             # Penggerak kursor halus (easeOutQuad) & klik
 │   └── config_manager.py       # Baca/tulis config.json & auto-deteksi MT5
+├── MT5_NonAuto_Executor.exe    # Aplikasi executable Windows standalone (siap pakai)
 ├── config.json                 # Koordinat (LOT, BUY, SELL, CLOSE) & path sinyal
 ├── requirements.txt            # Dependensi Python (pyautogui)
 ├── start_executor.bat          # Shortcut klik ganda di Windows
@@ -44,27 +45,28 @@ EA ini mengadopsi penuh logika analisa dan alur proses dari `akun2.mq5`, tetapi 
    - Mengukur jarak poin dari posisi open terakhir (`InpJarakTransaksi * InpPengaliJarak^(jumlah-1)`).
    - Menghitung lot berikutnya (`InpLot * InpMartingale^jumlah`), dinormalisasi ke aturan broker.
 4. **Penutupan (Close)**:
-   - **Close All % Modal**: jika total profit berjalan >= `InpModal * InpPersentaseKeuntungan / 100`, mengirim sinyal `CLOSE,0` dan menunggu candle baru (`InpTungguCandleBaru`) sebelum entry ulang.
-   - **Close WPR**: jika grup `BUY`/`SELL` dalam keadaan profit dan WPR menyentuh batas berlawanan, mengirim `CLOSE,0`.
+   - **Close All % Modal**: jika total profit berjalan >= `InpModal * InpPersentaseKeuntungan / 100`, mengirim `CLOSE_START,0` (atau `CLOSE,<jumlah>` jika mode Start/Stop dimatikan) dan menunggu candle baru (`InpTungguCandleBaru`) setelah posisi kosong.
+   - **Close WPR**: jika grup `BUY`/`SELL` dalam keadaan profit dan WPR menyentuh batas berlawanan, mengunci state tutup dan mengirim `CLOSE_START,0` hingga seluruh posisi di sisi tersebut habis, lalu mengirim `CLOSE_STOP,0`.
 5. **Tracking Posisi One Click Trading**:
    - Order yang dibuka lewat klik mouse One Click Trading MT5 memiliki **Magic Number = `0`**.
-   - Secara default `InpFilterMagic = true` dan `InpMagicNumber = 0`, sehingga EA otomatis membaca posisi yang dibuka oleh eksekutor Python tanpa bentrok dengan EA lain.
+   - Secara default `InpPantauSemuaPosisi = true` agar EA membaca seluruh posisi simbol tersebut (bila diubah ke `false`, default `InpMagicNumber = 0` untuk posisi manual/One Click).
 6. **Proteksi Anti-Spam di `KirimSinyal(string aksi, double lot)`**:
-   - Format penulisan: `AKSI,LOT` (contoh: `BUY,0.05`, `SELL,0.02`, `CLOSE,0`).
+   - Format penulisan: `AKSI,LOT` (`BUY,0.05`, `SELL,0.02`, `CLOSE,3`, `CLOSE_START,0`, `CLOSE_STOP,0`).
    - Ditulis dengan flag `FILE_ANSI` agar bersih tanpa karakter BOM UTF-16.
-   - Proteksi **1x per candle** untuk entry/martingale (`InpSatuSinyalPerCandle = true`), cooldown waktu (`InpCooldownDetik = 5`), serta tidak menimpa sinyal entry yang belum sempat dibaca Python.
+   - Proteksi **1x per candle** untuk Entry Awal (`InpSatuSinyalPerCandle = true`), cooldown waktu (`InpCooldownDetik = 3`), timer `100ms` saat closing agar `CLOSE_STOP` langsung terkirim walau market sepi tick, serta penahanan entry baru sampai `CLOSE_STOP` diproses.
 
 ---
 
-## 2. Instalasi Python Executor (Windows)
+## 2. Menjalankan Aplikasi Eksekutor (Windows)
 
-Pastikan Python 3.10+ (disarankan 3.12 / 3.14) sudah terpasang dengan dukungan `tkinter`.
+### Opsi A — File `.exe` Standalone (Disarankan)
+Klik ganda **`MT5_NonAuto_Executor.exe`** (langsung memakai `config.json` di sebelah file `.exe`, tanpa perlu instalasi Python terpisah).
 
-### Opsi A — Menggunakan `.venv` yang sudah disiapkan (jika tersedia)
+### Opsi B — Menggunakan `.venv` / Batch Launcher
 Klik ganda **`start_executor.bat`**.
 
-### Opsi B — Instalasi manual
-Buka Command Prompt / PowerShell di folder `non-auto`:
+### Opsi C — Menjalankan Manual dari Source Python
+Pastikan Python 3.10+ sudah terpasang dengan dukungan `tkinter`, lalu buka Command Prompt / PowerShell di folder `non-auto`:
 ```bat
 pip install -r requirements.txt
 python python_executor\main.py
@@ -111,7 +113,7 @@ EA menulis file ke folder `MQL5\Files\` milik masing-masing terminal MT5. Agar P
 1. Atur tampilan MT5 sehingga terlihat jelas:
    - Panel **One Click Trading** (`Alt + T`): kotak **LOT**, tombol **BUY**, dan tombol **SELL**.
    - Tombol **CLOSE**: arahkan ke tombol **`×` (Close)** pada baris posisi pertama di tab **Toolbox → Trade** (`Ctrl + T`), atau tombol *Close All* pada panel chart Anda.
-     *(Catatan: pada baris pertama tab Trade dengan `InpCloseBeruntun = true`, EA mengirim jumlah posisi mis. `CLOSE,3` sehingga Python otomatis mengklik `×` secara beruntun untuk menutup seluruh posisi Martingale).*
+     *(Catatan: pada mode default `InpCloseModeStartStop = true`, EA mengirim `CLOSE_START,0` sehingga Python mengklik `×` beruntun tiap `0.35` detik sampai EA mengirim `CLOSE_STOP,0` saat posisi kosong).*
 2. Di Python Executor, klik **`Set Koordinat`** pada baris **`LOT`**, lalu segera arahkan kursor mouse tepat ke tengah kotak input Lot di MT5 selama hitung mundur **3 detik**. Koordinat otomatis tersimpan ke `config.json`.
 3. Ulangi langkah yang sama untuk **`BUY`**, **`SELL`**, dan **`CLOSE`**.
 4. **Uji Aman Terlebih Dahulu**:

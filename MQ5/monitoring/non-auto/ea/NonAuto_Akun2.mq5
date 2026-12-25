@@ -41,16 +41,17 @@ input double InpWPRUpper             = -20.0;  // Williams' %R Garis Atas
 input double InpWPRLower             = -80.0;  // Williams' %R Garis Bawah
 
 input group "=== Pengaturan Sinyal File (Non-Auto) ==="
-input string InpSignalFile            = "sinyal.txt"; // Nama File Sinyal (di MQL5\Files\)
-input bool   InpSatuSinyalPerCandle   = true;         // Proteksi Entry Awal 1x Per Candle
-input bool   InpMartingaleSatuPerCandle = false;      // Batasi Martingale 1x Per Candle
-input bool   InpSatuClosePerCandle    = false;        // Batasi Sinyal CLOSE 1x Per Candle
-input int    InpCooldownDetik         = 3;            // Cooldown Minimum Antar Sinyal (Detik)
-input bool   InpCloseBeruntun         = true;         // Kirim Jumlah Posisi di CLOSE (Klik Beruntun)
+input string InpSignalFile              = "sinyal.txt"; // Nama File Sinyal (di MQL5\Files\)
+input bool   InpSatuSinyalPerCandle     = true;         // Proteksi Entry Awal 1x Per Candle
+input bool   InpMartingaleSatuPerCandle = false;        // Batasi Martingale 1x Per Candle
+input bool   InpSatuClosePerCandle      = false;        // Batasi Sinyal CLOSE 1x Per Candle
+input int    InpCooldownDetik           = 3;            // Cooldown Minimum Antar Sinyal (Detik)
+input bool   InpCloseModeStartStop      = true;         // Mode CLOSE_START / CLOSE_STOP (Loop Cepat Sampai Kosong)
+input bool   InpCloseBeruntun           = true;         // Kirim Jumlah Posisi jika CLOSE_START = false
 
 input group "=== Pengaturan Lainnya ==="
-input bool                InpFilterMagic       = false;              // Filter Magic Number (False = Semua Posisi Simbol Ini)
-input ulong               InpMagicNumber       = 0;                  // Magic Number (Dipakai jika InpFilterMagic = true)
+input bool                InpPantauSemuaPosisi = true;               // Pantau Semua Posisi Simbol Ini (Disarankan True untuk One Click)
+input ulong               InpMagicNumber       = 0;                  // Magic Number (Dipakai hanya jika InpPantauSemuaPosisi = false)
 input ENUM_MATA_UANG_MODE InpMataUang          = MATA_UANG_OTOMATIS; // Mata Uang (Otomatis = Sesuai Akun MT5)
 input bool                InpShowDecimals      = true;               // Tampilkan Digit Desimal Mata Uang
 input double              InpPengaliKeuntungan = 1.0;                // Pengali Keuntungan
@@ -74,6 +75,10 @@ string   prefix                = "EA_NONAUTO_";
 bool     g_closingAll          = false;
 bool     g_closingBuyWPR       = false;
 bool     g_closingSellWPR      = false;
+bool     g_closeStartSent      = false;
+bool     g_timerActive         = false;
+datetime g_lastCloseStartLocal = 0;
+datetime g_lastCloseStopLocal  = 0;
 datetime g_lastPctCloseBarTime = 0;
 
 //--- Anti-Spam & Status Sinyal
@@ -93,6 +98,10 @@ int OnInit()
    g_closingAll          = false;
    g_closingBuyWPR       = false;
    g_closingSellWPR      = false;
+   g_closeStartSent      = false;
+   g_timerActive         = false;
+   g_lastCloseStartLocal = 0;
+   g_lastCloseStopLocal  = 0;
    g_lastPctCloseBarTime = 0;
    g_lastSignalBarTime   = 0;
    g_entrySentThisCandle = false;
@@ -145,7 +154,7 @@ int OnInit()
    double lastBuyPrice = 0.0, lastSellPrice = 0.0;
    GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
 
-   if(InpFilterMagic && (buyCount + sellCount) == 0)
+   if(!InpPantauSemuaPosisi && (buyCount + sellCount) == 0)
    {
       int symPositions = 0;
       for(int i = 0; i < PositionsTotal(); i++)
@@ -156,8 +165,8 @@ int OnInit()
       }
       if(symPositions > 0)
          Print("Peringatan: Ditemukan ", symPositions, " posisi ", _Symbol,
-               " tetapi terfilter oleh InpFilterMagic=true (InpMagicNumber=", InpMagicNumber,
-               "). Untuk order One Click Trading, ubah InpFilterMagic=false atau InpMagicNumber=0.");
+               " tetapi terfilter oleh InpPantauSemuaPosisi=false (InpMagicNumber=", InpMagicNumber,
+               "). Untuk order One Click Trading, ubah InpPantauSemuaPosisi=true atau InpMagicNumber=0.");
    }
 
    UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
@@ -170,6 +179,7 @@ int OnInit()
 //+------------------------------------------------------------------+
 void OnDeinit(const int reason)
 {
+   StopClosingTimer();
    HapusIndikatorDariChart();
    if(handleBB != INVALID_HANDLE)  IndicatorRelease(handleBB);
    if(handleWPR != INVALID_HANDLE) IndicatorRelease(handleWPR);
@@ -177,6 +187,26 @@ void OnDeinit(const int reason)
    handleWPR = INVALID_HANDLE;
    ObjectsDeleteAll(0, prefix);
    ChartRedraw(0);
+}
+
+//+------------------------------------------------------------------+
+//| Timer 100ms saat closing agar CLOSE_STOP langsung dikirim        |
+//+------------------------------------------------------------------+
+void OnTimer()
+{
+   if(!g_closingAll && !g_closingBuyWPR && !g_closingSellWPR)
+   {
+      StopClosingTimer();
+      return;
+   }
+
+   int    buyCount = 0, sellCount = 0;
+   double buyProfit = 0.0, sellProfit = 0.0;
+   double buyLot = 0.0, sellLot = 0.0;
+   double lastBuyPrice = 0.0, lastSellPrice = 0.0;
+   GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
+
+   ProsesStatusPenutupan(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
 }
 
 //+------------------------------------------------------------------+
@@ -232,20 +262,7 @@ void OnTick()
    double keuntunganBerjalan = buyProfit + sellProfit;
    double targetKeuntungan   = GetTargetKeuntunganPersen();
 
-   // Reset state penutupan saat posisi sudah habis tertutup oleh eksekutor Python
-   if(buyCount == 0)  g_closingBuyWPR  = false;
-   if(sellCount == 0) g_closingSellWPR = false;
-
-   if(totalPositions == 0)
-   {
-      if(g_closingAll)
-      {
-         g_closingAll = false;
-         g_lastPctCloseBarTime = iTime(_Symbol, _Period, 0);
-      }
-   }
-
-   // 1. Cek Kondisi Penutupan (Close All berdasarkan Target % Modal)
+   // 1. Cek Kondisi Penutupan (Target % Modal atau Williams' %R)
    if(!g_closingAll && totalPositions > 0 && targetKeuntungan > 0.0 && keuntunganBerjalan >= targetKeuntungan)
    {
       g_closingAll = true;
@@ -253,27 +270,10 @@ void OnTick()
             " >= Target (", DoubleToString(InpPersentaseKeuntungan, 2), "%): ", FormatAngka(targetKeuntungan));
    }
 
-   if(g_closingAll)
-   {
-      int jmlTutup = InpCloseBeruntun ? totalPositions : 0;
-      KirimSinyal("CLOSE", jmlTutup);
-      UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
-      return;
-   }
-
-   // Ketentuan penutupan berdasarkan Williams' %R saat profit > 0 (dikunci hingga sisi tsb habis tertutup)
    if(!g_closingSellWPR && sellCount > 0 && sellProfit > 0.0 && wprVal <= InpWPRLower)
    {
       g_closingSellWPR = true;
       Print("Syarat Close WPR SELL terpenuhi! Profit: ", FormatAngka(sellProfit), " | Jml Posisi: ", sellCount);
-   }
-
-   if(g_closingSellWPR && sellCount > 0)
-   {
-      int jmlTutup = InpCloseBeruntun ? sellCount : 0;
-      KirimSinyal("CLOSE", jmlTutup);
-      UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
-      return;
    }
 
    if(!g_closingBuyWPR && buyCount > 0 && buyProfit > 0.0 && wprVal >= InpWPRUpper)
@@ -282,10 +282,14 @@ void OnTick()
       Print("Syarat Close WPR BUY terpenuhi! Profit: ", FormatAngka(buyProfit), " | Jml Posisi: ", buyCount);
    }
 
-   if(g_closingBuyWPR && buyCount > 0)
+   // Jalankan proses penutupan beruntun & tahan entry baru sampai seluruh posisi kosong dan CLOSE_STOP dikirim
+   if(ProsesStatusPenutupan(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot))
+      return;
+
+   // Tunggu sebentar jika CLOSE_STOP masih di file atau baru saja dikirim agar Python selesai berhenti sebelum entry baru
+   if((g_lastSignalAction == "CLOSE_STOP" && FileIsExist(InpSignalFile)) ||
+      (g_lastCloseStopLocal > 0 && (TimeLocal() - g_lastCloseStopLocal) < 1))
    {
-      int jmlTutup = InpCloseBeruntun ? buyCount : 0;
-      KirimSinyal("CLOSE", jmlTutup);
       UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
       return;
    }
@@ -357,8 +361,104 @@ void EvaluasiAnalisaEntry(double ask, double bid,
 }
 
 //+------------------------------------------------------------------+
+//| Timer helper untuk pemantauan status penutupan cepat (100ms)     |
+//+------------------------------------------------------------------+
+void StartClosingTimer()
+{
+   if(!g_timerActive)
+      g_timerActive = EventSetMillisecondTimer(100);
+}
+
+void StopClosingTimer()
+{
+   if(g_timerActive)
+   {
+      EventKillTimer();
+      g_timerActive = false;
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Mengatur siklus CLOSE_START -> pantau posisi -> CLOSE_STOP       |
+//+------------------------------------------------------------------+
+bool ProsesStatusPenutupan(int buyCount, int sellCount,
+                           double buyProfit, double sellProfit,
+                           double buyLot, double sellLot)
+{
+   int  totalPositions = buyCount + sellCount;
+   bool wasClosingAny  = (g_closingAll || g_closingBuyWPR || g_closingSellWPR);
+   bool closingAllDone = (g_closingAll && totalPositions == 0);
+   bool closingBuyDone = (g_closingBuyWPR && buyCount == 0);
+   bool closingSelDone = (g_closingSellWPR && sellCount == 0);
+
+   if(g_closingAll && totalPositions == 0)
+   {
+      g_closingAll = false;
+      g_lastPctCloseBarTime = iTime(_Symbol, _Period, 0);
+   }
+   if(buyCount == 0)  g_closingBuyWPR  = false;
+   if(sellCount == 0) g_closingSellWPR = false;
+
+   bool stillClosing = (g_closingAll || g_closingBuyWPR || g_closingSellWPR);
+
+   // Selesai menutup seluruh posisi target -> hentikan timer & kirim CLOSE_STOP
+   if(wasClosingAny && !stillClosing && (closingAllDone || closingBuyDone || closingSelDone))
+   {
+      StopClosingTimer();
+      if(InpCloseModeStartStop && g_closeStartSent)
+      {
+         if(KirimSinyal("CLOSE_STOP", 0, true))
+         {
+            g_closeStartSent     = false;
+            g_lastCloseStopLocal = TimeLocal();
+         }
+      }
+      else
+      {
+         g_closeStartSent = false;
+      }
+      UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
+      return(true);
+   }
+
+   if(!stillClosing)
+   {
+      StopClosingTimer();
+      return(false);
+   }
+
+   if(InpCloseModeStartStop)
+   {
+      StartClosingTimer();
+      datetime nowLocal = TimeLocal();
+      if(!g_closeStartSent || (!FileIsExist(InpSignalFile) && (nowLocal - g_lastCloseStartLocal) >= 12))
+      {
+         if(KirimSinyal("CLOSE_START", 0, true))
+         {
+            g_closeStartSent      = true;
+            g_lastCloseStartLocal = nowLocal;
+         }
+      }
+   }
+   else
+   {
+      int targetCount = totalPositions;
+      if(!g_closingAll)
+      {
+         if(g_closingSellWPR && !g_closingBuyWPR)      targetCount = sellCount;
+         else if(g_closingBuyWPR && !g_closingSellWPR) targetCount = buyCount;
+      }
+      int jmlTutup = InpCloseBeruntun ? targetCount : 0;
+      KirimSinyal("CLOSE", jmlTutup, true);
+   }
+
+   UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot);
+   return(true);
+}
+
+//+------------------------------------------------------------------+
 //| Menulis sinyal ke MQL5\Files\sinyal.txt dengan proteksi anti-spam|
-//| Format output: AKSI,LOT (contoh: BUY,0.05 | SELL,0.02 | CLOSE,0) |
+//| Format: BUY,0.05 | SELL,0.02 | CLOSE,3 | CLOSE_START,0 | CLOSE_STOP,0 |
 //+------------------------------------------------------------------+
 bool KirimSinyal(string aksi, double lot, bool bypassCandleLock = false)
 {
@@ -367,7 +467,8 @@ bool KirimSinyal(string aksi, double lot, bool bypassCandleLock = false)
    StringTrimRight(aksiClean);
    StringToUpper(aksiClean);
 
-   if(aksiClean != "BUY" && aksiClean != "SELL" && aksiClean != "CLOSE")
+   if(aksiClean != "BUY" && aksiClean != "SELL" &&
+      aksiClean != "CLOSE" && aksiClean != "CLOSE_START" && aksiClean != "CLOSE_STOP")
    {
       Print("KirimSinyal ditolak: aksi tidak valid (", aksi, ")");
       return(false);
@@ -385,33 +486,36 @@ bool KirimSinyal(string aksi, double lot, bool bypassCandleLock = false)
       g_closeSentThisCandle = false;
    }
 
-   bool isClose = (aksiClean == "CLOSE");
+   bool isClose      = (aksiClean == "CLOSE");
+   bool isCloseStart = (aksiClean == "CLOSE_START");
+   bool isCloseStop  = (aksiClean == "CLOSE_STOP");
+   bool isCloseLike  = (isClose || isCloseStart || isCloseStop);
 
-   // Proteksi: sinyal hanya ditulis satu kali per candle (kecuali jika bypass diaktifkan untuk Martingale)
-   if(!isClose && !bypassCandleLock && InpSatuSinyalPerCandle && g_entrySentThisCandle)
+   // Proteksi per-candle untuk entry (kecuali bypass untuk Martingale) dan CLOSE biasa
+   if(!isCloseLike && !bypassCandleLock && InpSatuSinyalPerCandle && g_entrySentThisCandle)
       return(false);
 
    if(isClose && InpSatuClosePerCandle && g_closeSentThisCandle)
       return(false);
 
-   // Proteksi cooldown detik agar tidak terjadi double-write saat jeda eksekusi Python
+   // Proteksi cooldown detik (CLOSE_STOP bebas cooldown agar langsung menghentikan loop Python)
    datetime nowTime = TimeCurrent();
-   if(InpCooldownDetik > 0)
+   if(InpCooldownDetik > 0 && !isCloseStop)
    {
-      if(!isClose && g_lastEntrySignalTime > 0 && (nowTime - g_lastEntrySignalTime) < InpCooldownDetik)
+      if(!isCloseLike && g_lastEntrySignalTime > 0 && (nowTime - g_lastEntrySignalTime) < InpCooldownDetik)
          return(false);
 
       if(isClose && g_lastCloseSignalTime > 0 && (nowTime - g_lastCloseSignalTime) < InpCooldownDetik)
          return(false);
    }
 
-   // Cegah menimpa file sinyal yang belum sempat diambil & dihapus oleh aplikasi Python
+   // Cegah menimpa file sinyal yang belum sempat dibaca Python (sinyal CLOSE/CLOSE_STOP boleh menggantikan entry lama)
    if(FileIsExist(InpSignalFile))
    {
-      if(!isClose)
+      if(!isCloseLike)
          return(false);
 
-      if(g_lastSignalAction == "CLOSE")
+      if(g_lastSignalAction == aksiClean)
          return(false);
    }
 
@@ -422,7 +526,7 @@ bool KirimSinyal(string aksi, double lot, bool bypassCandleLock = false)
       if(closeClicks < 0) closeClicks = 0;
       lotStr = IntegerToString(closeClicks);
    }
-   else
+   else if(!isCloseLike)
    {
       double normLot = NormalizeLot(lot);
       lotStr = DoubleToString(normLot, GetLotDigits());
@@ -446,7 +550,11 @@ bool KirimSinyal(string aksi, double lot, bool bypassCandleLock = false)
       g_closeSentThisCandle = true;
       g_lastCloseSignalTime = nowTime;
    }
-   else
+   else if(isCloseStart)
+   {
+      g_lastCloseSignalTime = nowTime;
+   }
+   else if(!isCloseStop)
    {
       g_entrySentThisCandle = true;
       g_lastEntrySignalTime = nowTime;
@@ -483,7 +591,7 @@ void GetPositionsInfo(int &buyCount, int &sellCount,
       if(ticket == 0) continue;
 
       if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
-      if(InpFilterMagic && (ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+      if(!InpPantauSemuaPosisi && (ulong)PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
 
       long   type    = PositionGetInteger(POSITION_TYPE);
       double profit  = PositionGetDouble(POSITION_PROFIT) + PositionGetDouble(POSITION_SWAP);
@@ -546,7 +654,7 @@ double NormalizeLot(double lot)
    if(minLot <= 0.0)  minLot  = 0.01;
    if(maxLot <= 0.0)  maxLot  = 100.0;
 
-   lot = MathFloor(lot / lotStep) * lotStep;
+   lot = MathFloor((lot / lotStep) + 1e-9) * lotStep;
    if(lot < minLot) lot = minLot;
    if(lot > maxLot) lot = maxLot;
 

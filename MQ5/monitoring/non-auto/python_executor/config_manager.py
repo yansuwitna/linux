@@ -5,12 +5,21 @@ from __future__ import annotations
 import copy
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
 COORDINATE_KEYS = ("LOT", "BUY", "SELL", "CLOSE")
 
-DEFAULT_CONFIG_PATH = Path(__file__).resolve().parent.parent / "config.json"
+
+def _resolve_base_dir() -> Path:
+    """Lokasi folder kerja agar config.json tetap berada di sebelah .exe atau root proyek."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+DEFAULT_CONFIG_PATH = _resolve_base_dir() / "config.json"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "signal_file_path": "",
@@ -20,6 +29,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "type_interval_sec": 0.03,
     "close_click_interval_sec": 0.35,
     "max_close_clicks": 20,
+    "max_close_duration_sec": 15.0,
     "window_alpha": 0.92,
     "always_on_top": True,
     "coordinates": {
@@ -68,6 +78,7 @@ def load_config(config_path: Path | str = DEFAULT_CONFIG_PATH) -> dict[str, Any]
         "type_interval_sec",
         "close_click_interval_sec",
         "max_close_clicks",
+        "max_close_duration_sec",
         "window_alpha",
         "always_on_top",
     ):
@@ -81,6 +92,7 @@ def load_config(config_path: Path | str = DEFAULT_CONFIG_PATH) -> dict[str, Any]
     merged["type_interval_sec"] = max(0.01, float(merged["type_interval_sec"]))
     merged["close_click_interval_sec"] = max(0.05, float(merged["close_click_interval_sec"]))
     merged["max_close_clicks"] = max(1, int(merged["max_close_clicks"]))
+    merged["max_close_duration_sec"] = max(2.0, float(merged["max_close_duration_sec"]))
     merged["window_alpha"] = min(1.0, max(0.35, float(merged["window_alpha"])))
     merged["always_on_top"] = bool(merged["always_on_top"])
 

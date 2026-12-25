@@ -19,6 +19,7 @@ Sistem ini terdiri dari dua komponen utama:
 | `python_executor/monitor.py` | Pemantau `sinyal.txt` di background thread (`200ms`) |
 | `python_executor/executor.py` | Penggerak mouse halus (`easeOutQuad`) & klik di koordinat tetap |
 | `python_executor/config_manager.py` | Pembaca/penyimpan `config.json` & auto-deteksi folder MT5 |
+| `MT5_NonAuto_Executor.exe` | Aplikasi standalone Windows siap jalan (tanpa perlu membuka terminal/Python) |
 | `config.json` | Menyimpan path `sinyal.txt`, pengaturan jeda/tampilan, dan koordinat `(X, Y)` |
 | `requirements.txt` | Daftar paket Python (`pyautogui>=0.9.54`) |
 | `start_executor.bat` | Launcher klik ganda untuk menjalankan aplikasi di Windows |
@@ -50,15 +51,19 @@ Sistem ini terdiri dari dua komponen utama:
 
 ---
 
-## 3. Persiapan Aplikasi Python (Windows)
+## 3. Menjalankan Aplikasi Eksekutor (Windows)
 
-### Opsi A — Klik Ganda (Disarankan)
-Jika virtual environment `.venv` sudah tersedia di dalam folder `non-auto`, cukup klik ganda:
+### Opsi A — File `.exe` Standalone (Paling Mudah)
+Klik ganda langsung:
 ```text
-non-auto\start_executor.bat
+non-auto\MT5_NonAuto_Executor.exe
 ```
+File `.exe` ini langsung membaca dan menyimpan pengaturan ke `config.json` yang berada di folder yang sama (tidak memerlukan jendela terminal hitam).
 
-### Opsi B — Menjalankan Manual via Terminal / PowerShell
+### Opsi B — Via Batch Launcher (`start_executor.bat`)
+Klik ganda `non-auto\start_executor.bat` (memakai `.venv` lokal atau Python sistem).
+
+### Opsi C — Menjalankan Manual via Terminal / PowerShell
 1. Buka PowerShell atau Command Prompt di dalam folder `non-auto`.
 2. Pasang dependensi (cukup sekali):
    ```bat
@@ -115,13 +120,14 @@ non-auto\start_executor.bat
 | `InpMartingaleSatuPerCandle` | `false` | Jika `false`, **Martingale** langsung berjalan begitu jarak poin & cooldown terpenuhi tanpa menunggu candle baru |
 | `InpSatuClosePerCandle` | `false` | Jika `false`, sinyal `CLOSE` boleh diulang setelah cooldown bila posisi Martingale masih tersisa |
 | `InpCooldownDetik` | `3` | Jeda minimal antar penulisan sinyal (detik, disarankan minimal `3` detik agar Python selesai mengklik & order masuk di MT5) |
-| `InpCloseBeruntun` | `true` | Mengirim jumlah posisi terbuka pada sinyal `CLOSE` (mis. `CLOSE,3`) agar Python mengklik `×` beruntun otomatis |
+| `InpCloseModeStartStop` | `true` | `true` = kirim `CLOSE_START,0` → Python klik `×` beruntun cepat tiap `0.35s` → EA aktifkan timer `100ms` & kirim `CLOSE_STOP,0` begitu posisi `0` |
+| `InpCloseBeruntun` | `true` | Jika `InpCloseModeStartStop = false`, kirim jumlah posisi (`CLOSE,3`) agar Python mengklik `×` beruntun |
 
 #### Pengaturan Lainnya
 | Input | Default | Keterangan |
 | --- | --- | --- |
-| `InpFilterMagic` | `false` | `false` = pantau semua posisi pada simbol chart ini (disarankan agar order One Click Trading selalu terbaca); `true` = hanya sesuai `InpMagicNumber` |
-| `InpMagicNumber` | `0` | Magic Number untuk order One Click Trading (`0`), hanya dipakai jika `InpFilterMagic = true` |
+| `InpPantauSemuaPosisi` | `true` | `true` = pantau semua posisi pada simbol chart ini (wajib `true` agar order One Click Trading selalu terbaca); `false` = hanya sesuai `InpMagicNumber` |
+| `InpMagicNumber` | `0` | Magic Number untuk order One Click Trading (`0`), hanya dipakai jika `InpPantauSemuaPosisi = false` |
 | `InpMataUang` | `MATA_UANG_OTOMATIS` | Deteksi mata uang otomatis dari akun MT5 (`ACCOUNT_CURRENCY`), atau pilih manual (`USD`/`IDR`/`USC`/`EUR`/`GBP`/`JPY`) |
 | `InpShowDecimals` | `true` | Tampilkan digit desimal sesuai mata uang akun (`0` untuk JPY, `2` untuk USD/USC/EUR, dll.) |
 | `InpPengaliKeuntungan` | `1.0` | Pengali tampilan `Keuntungan Real` pada panel informasi chart |
@@ -203,8 +209,12 @@ Sebelum kalibrasi, **atur posisi dan ukuran jendela MT5 terlebih dahulu** (sebai
    - **`CLOSE`** → arahkan ke **tombol `×` (tutup posisi)** pada baris posisi paling atas di tab **Toolbox → Trade** (`Ctrl + T`), atau tombol *Close All* pada panel utilitas chart jika Anda memakainya.
 3. Saat hitung mundur selesai, koordinat `(X, Y)` otomatis disimpan ke `config.json`.
 
-> **Catatan tentang tombol `CLOSE` saat ada beberapa posisi Martingale (Klik Beruntun Otomatis):**
-> Jika Anda mengarahkan `CLOSE` ke tombol `×` pada baris posisi ke-1 di tab Trade dan `InpCloseBeruntun = true` (default), EA otomatis menulis jumlah posisi pada sinyal (mis. `CLOSE,3` untuk 3 posisi). Python akan langsung mengklik titik `×` tersebut **3 kali berturut-turut** dengan jeda `close_click_interval_sec` (`0.35` detik di `config.json`, maksimal `max_close_clicks = 20`) sehingga seluruh posisi langsung tertutup sekaligus. Jika masih ada posisi tersisa akibat ping broker lambat, EA mengirim ulang sisa jumlahnya setelah `InpCooldownDetik`. *(Bila Anda memakai tombol Close All 1-klik di chart, ubah `InpCloseBeruntun = false` atau set `max_close_clicks = 1`).*
+> **Catatan tentang tombol `CLOSE` saat ada beberapa posisi Martingale (Mode `CLOSE_START` / `CLOSE_STOP`):**
+> Dengan `InpCloseModeStartStop = true` (default):
+> 1. Begitu syarat tutup terpenuhi, EA mengirim **`CLOSE_START,0`**, menahan entry/martingale baru, dan mengaktifkan timer `100ms`.
+> 2. Python mengklik titik `×` pada baris posisi ke-1 tab Trade berulang kali dengan jeda `close_click_interval_sec` (`0.35` detik di `config.json`) sampai menerima **`CLOSE_STOP,0`** (dengan batas pengaman `max_close_clicks = 20` atau `max_close_duration_sec = 15.0` detik).
+> 3. Begitu seluruh posisi di MT5 kosong (`totalPositions == 0`), timer `100ms` EA langsung menulis **`CLOSE_STOP,0`** dan baru mengizinkan transaksi berikutnya setelah `CLOSE_STOP` selesai diproses.
+> *(Jika Anda memakai tombol Close All 1-klik di chart, ubah `InpCloseModeStartStop = false` dan `InpCloseBeruntun = false`, atau set `max_close_clicks = 1`).*
 
 ---
 
@@ -254,6 +264,6 @@ Jika suatu saat Anda ingin mengganti strategi analisa (misalnya menjadi persilan
 | Log menampilkan `PermissionError` | Terjadi saat Python membaca tepat di milidetik MT5 sedang menulis `sinyal.txt`. Kondisi ini normal; aplikasi otomatis mencoba ulang `200ms` berikutnya. |
 | Klik mouse meleset beberapa puluh pixel | Pastikan skala tampilan Windows tidak berubah setelah kalibrasi dan MT5 tidak digeser. `main.py` sudah mengaktifkan Per-Monitor DPI Awareness agar koordinat selalu 1:1. |
 | Lot di MT5 berubah menjadi angka aneh (mis. `0.010.05`) | Pastikan titik koordinat `LOT` tepat di dalam kotak angka input One Click Trading agar fokus dan `Ctrl+A` → `Backspace` membersihkan nilai lama sebelum mengetik nilai baru. |
-| EA tidak memicu Martingale / Close dan terus mengirim `SELL,0.01` / `BUY,0.01` | MT5 menyimpan input lama (`InpMagicNumber != 0` atau `InpFilterMagic = true`) saat EA di-compile ulang di chart yang sudah terpasang. Set **`InpFilterMagic = false`** (atau tekan **Reset** di tab Inputs `F7`), lalu cek panel info grafik memastikan `Jml Transaksi` terbaca `> 0`. Pastikan juga `InpMartingale` × `InpLot` ≥ `lotStep` (mis. dengan `InpLot = 0.01`, pakai `InpMartingale = 2.0`, karena `0.01 × 1.5` dibulatkan ke bawah menjadi `0.01`). |
+| EA tidak memicu Martingale / Close dan terus mengirim `SELL,0.01` / `BUY,0.01` | EA tidak membaca posisi terbuka karena filter Magic Number aktif (`InpPantauSemuaPosisi = false` atau versi lama masih memakai `InpFilterMagic = true` dengan `InpMagicNumber != 0` yang tersimpan di chart). Pastikan **`InpPantauSemuaPosisi = true`** dan cek panel info grafik memastikan `Jml Transaksi` terbaca `> 0`. Catatan tambahan: Close WPR hanya aktif jika grup posisi sedang dalam keadaan **profit > 0** dan `InpMartingale` × `InpLot` ≥ `lotStep`. |
 | Tombol `START` memunculkan peringatan *Path Sinyal Kosong* | Hubungkan path `MQL5\Files\sinyal.txt` terlebih dahulu lewat **`Auto MT5`** atau **`Pilih Folder`**. |
 | Aplikasi ditutup paksa / PC sleep | Nonaktifkan *Sleep/Screen Lock* pada Windows VPS/PC saat sistem dijalankan agar MT5 dan area layar tetap aktif. |

@@ -12,7 +12,7 @@ import pyautogui
 pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0.04
 
-VALID_ACTIONS = ("BUY", "SELL", "CLOSE")
+VALID_ACTIONS = ("BUY", "SELL", "CLOSE", "CLOSE_START", "CLOSE_STOP")
 
 
 def format_lot(lot: float) -> str:
@@ -34,6 +34,9 @@ def parse_signal_line(raw_text: str) -> tuple[str, float]:
 
     if action not in VALID_ACTIONS:
         raise ValueError(f"Aksi sinyal tidak dikenali: '{action}'.")
+
+    if action in ("CLOSE_START", "CLOSE_STOP"):
+        return action, 0.0
 
     if action == "CLOSE":
         lot_val = 0.0
@@ -108,6 +111,24 @@ class MouseExecutor:
         if hover_only:
             return
         pyautogui.click()
+
+    def click_close_once(
+        self,
+        config: dict[str, Any],
+        smooth: bool = True,
+        hover_only: bool = False,
+    ) -> str:
+        """Lakukan satu kali klik pada koordinat CLOSE (dipakai dalam loop CLOSE_START)."""
+        coords = config.get("coordinates", {})
+        move_duration = float(config.get("mouse_move_duration", 0.28))
+        duration = move_duration if smooth else min(0.05, move_duration)
+
+        with self._lock:
+            pyautogui.FAILSAFE = True
+            close_xy = self._validate_coord(coords, "CLOSE")
+            self._click_point(close_xy, duration, hover_only=hover_only)
+            mode_tag = "HOVER" if hover_only else "KLIK"
+            return f"{mode_tag} CLOSE di {close_xy}"
 
     def execute_signal(
         self,
