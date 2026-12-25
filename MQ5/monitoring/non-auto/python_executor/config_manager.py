@@ -116,30 +116,90 @@ def save_config(config: dict[str, Any], config_path: Path | str = DEFAULT_CONFIG
     os.replace(tmp_path, path)
 
 
-def detect_mt5_signal_paths(filename: str = "sinyal.txt") -> list[str]:
-    """Cari folder MQL5\\Files milik MetaTrader 5 di AppData Windows."""
-    appdata = os.environ.get("APPDATA", "")
-    if not appdata:
-        return []
-
-    terminal_root = Path(appdata) / "MetaQuotes" / "Terminal"
-    if not terminal_root.is_dir():
-        return []
-
+def _scan_terminal_roots(terminal_roots: list[Path], filename: str) -> list[str]:
+    """Pindai daftar folder MetaQuotes\\Terminal dan urutkan kandidat sinyal.txt."""
     candidates: list[tuple[bool, float, str]] = []
-    for entry in terminal_root.iterdir():
-        if not entry.is_dir():
+    seen: set[str] = set()
+
+    for terminal_root in terminal_roots:
+        if not terminal_root.is_dir():
             continue
-        files_dir = entry / "MQL5" / "Files"
-        if files_dir.is_dir():
-            signal_file = files_dir / filename
-            exists_flag = signal_file.is_file()
-            try:
-                mtime = files_dir.stat().st_mtime
-            except OSError:
-                mtime = 0.0
-            candidates.append((exists_flag, mtime, str(signal_file)))
+        try:
+            entries = list(terminal_root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if not entry.is_dir():
+                continue
+            files_dir = entry / "MQL5" / "Files"
+            if files_dir.is_dir():
+                signal_file = files_dir / filename
+                resolved = str(signal_file)
+                if resolved in seen:
+                    continue
+                seen.add(resolved)
+                exists_flag = signal_file.is_file()
+                try:
+                    mtime = files_dir.stat().st_mtime
+                except OSError:
+                    mtime = 0.0
+                candidates.append((exists_flag, mtime, resolved))
 
     # Prioritaskan folder yang sudah memiliki sinyal.txt, lalu yang paling baru diakses
     candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
     return [item[2] for item in candidates]
+
+
+def _find_wine_terminal_roots(home: Path, wineprefix_env: str = "") -> list[Path]:
+    """Kumpulkan folder MetaQuotes/Terminal di berbagai lokasi Wine prefix Linux."""
+    prefixes: list[Path] = []
+    if wineprefix_env.strip():
+        prefixes.append(Path(wineprefix_env.strip()))
+
+    prefixes.extend([
+        home / ".wine",
+        home / ".mt5",
+    ])
+
+    multi_prefix_parents = [
+        home / ".local" / "share" / "bottles" / "bottles",
+        home / ".var" / "app" / "com.usebottles.bottles" / "data" / "bottles" / "bottles",
+        home / ".PlayOnLinux" / "wineprefix",
+        home / "Games",
+    ]
+    for parent in multi_prefix_parents:
+        if parent.is_dir():
+            try:
+                for child in parent.iterdir():
+                    if child.is_dir():
+                        prefixes.append(child)
+            except OSError:
+                pass
+
+    roots: list[Path] = []
+    for prefix in prefixes:
+        users_dir = prefix / "drive_c" / "users"
+        if not users_dir.is_dir():
+            continue
+        try:
+            for user_dir in users_dir.iterdir():
+                if not user_dir.is_dir():
+                    continue
+                term_dir = user_dir / "AppData" / "Roaming" / "MetaQuotes" / "Terminal"
+                if term_dir.is_dir():
+                    roots.append(term_dir)
+        except OSError:
+            pass
+    return roots
+
+
+def detect_mt5_signal_paths(filename: str = "sinyal.txt") -> list[str]:
+    """Cari folder MQL5\\Files milik MT5 di AppData Windows atau Wine prefix Linux."""
+    if sys.platform == "win32":
+        appdata = os.environ.get("APPDATA", "")
+        if not appdata:
+            return []
+        return _scan_terminal_roots([Path(appdata) / "MetaQuotes" / "Terminal"], filename)
+
+    wine_roots = _find_wine_terminal_roots(Path.home(), os.environ.get("WINEPREFIX", ""))
+    return _scan_terminal_roots(wine_roots, filename)

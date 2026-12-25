@@ -23,6 +23,7 @@ Sistem ini terdiri dari dua komponen utama:
 | `config.json` | Menyimpan path `sinyal.txt`, pengaturan jeda/tampilan, dan koordinat `(X, Y)` |
 | `requirements.txt` | Daftar paket Python (`pyautogui>=0.9.54`) |
 | `start_executor.bat` | Launcher klik ganda untuk menjalankan aplikasi di Windows |
+| `start_linux.sh` | Launcher bash untuk menjalankan aplikasi di Linux VPS (X11 / Wine) |
 | `panduan.md` | Panduan lengkap ini |
 | `README.md` | Ringkasan teknis proyek |
 
@@ -256,7 +257,33 @@ Jika suatu saat Anda ingin mengganti strategi analisa (misalnya menjadi persilan
 
 ---
 
-## 10. Troubleshooting
+## 10. Menjalankan di Linux VPS + GUI (Wine + X11 / TigerVNC)
+
+Sistem ini juga dapat dijalankan di **Linux VPS** asalkan memakai sesi **X11 (Xorg / TigerVNC / Xvfb)** — **bukan Wayland**, karena Wayland memblokir pembacaan posisi kursor dan klik mouse dari aplikasi lain.
+
+1. **Siapkan Desktop Ringan X11 & VNC (Ubuntu/Debian):**
+   ```bash
+   sudo apt update
+   sudo apt install -y xfce4 xfce4-goodies tigervnc-standalone-server \
+     wine winetricks python3 python3-venv python3-tk python3-dev python3-xlib scrot xclip
+   winetricks corefonts
+   ```
+   - Jalankan sesi VNC beresolusi tetap (mis. `1600x900`) agar koordinat tidak berubah saat Anda menutup VNC viewer.
+   - Matikan *screensaver* & *power sleep* (`xset s off -dpms`) agar layar tidak pernah terkunci.
+2. **Pasang MT5 di Wine:**
+   - Install MT5 (`wine mt5setup.exe`), salin `NonAuto_Akun2.ex5` ke folder `MQL5/Experts/` di dalam Wine prefix, aktifkan **One Click Trading** (`Alt + T`), dan **Maximize** jendela MT5.
+3. **Jalankan Python Executor:**
+   ```bash
+   chmod +x start_linux.sh
+   ./start_linux.sh
+   ```
+   - Klik **`Auto MT5`**: pada Linux, aplikasi otomatis memindai folder Wine (`~/.wine`, `~/.mt5`, Bottles, PlayOnLinux, dan `WINEPREFIX`).
+   - Lakukan **kalibrasi ulang koordinat** (`LOT`, `BUY`, `SELL`, `CLOSE`) di layar VNC Linux (jangan memakai `config.json` koordinat Windows).
+   - Jika fokus kotak Lot di Wine terasa lambat, naikkan `click_delay_sec` di `config.json` menjadi `0.15`.
+
+---
+
+## 11. Troubleshooting
 
 | Gejala | Penyebab & Solusi |
 | --- | --- |

@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import os
 import queue
+import sys
 import threading
 import tkinter as tk
 from datetime import datetime
@@ -69,6 +70,17 @@ class NonAutoExecutorApp:
 
         self._append_log("INFO", f"Aplikasi siap. Config: {self.config_path}")
         self._append_log("INFO", "FAILSAFE aktif: geser mouse ke pojok kiri-atas layar untuk darurat.")
+        if sys.platform.startswith("linux"):
+            session_type = os.environ.get("XDG_SESSION_TYPE", "").strip().lower()
+            wayland_disp = os.environ.get("WAYLAND_DISPLAY", "").strip()
+            x11_disp = os.environ.get("DISPLAY", "").strip()
+            if session_type == "wayland" or (wayland_disp and not x11_disp):
+                self._append_log(
+                    "WARN",
+                    "Sesi Wayland terdeteksi! Gunakan sesi X11/Xorg atau VNC/Xvfb agar PyAutoGUI berfungsi.",
+                )
+            else:
+                self._append_log("INFO", f"Lingkungan Linux X11 aktif (DISPLAY={x11_disp or '-'}).")
 
     def get_config_snapshot(self) -> dict[str, Any]:
         """Ambil salinan konfigurasi secara thread-safe."""
@@ -93,8 +105,14 @@ class NonAutoExecutorApp:
     def _apply_window_attributes(self) -> None:
         topmost = bool(self.always_on_top_var.get())
         alpha = min(1.0, max(0.35, float(self.alpha_var.get())))
-        self.root.attributes("-topmost", topmost)
-        self.root.attributes("-alpha", alpha)
+        try:
+            self.root.attributes("-topmost", topmost)
+        except tk.TclError:
+            pass
+        try:
+            self.root.attributes("-alpha", alpha)
+        except tk.TclError:
+            pass
 
     def _build_ui(self) -> None:
         container = tk.Frame(self.root, bg=BG_MAIN, padx=10, pady=10)
@@ -524,7 +542,8 @@ class NonAutoExecutorApp:
         if not candidates:
             messagebox.showinfo(
                 "Auto-Deteksi MT5",
-                "Folder MQL5\\Files tidak ditemukan otomatis di AppData.\nSilakan gunakan tombol 'Pilih Folder' secara manual.",
+                "Folder MQL5\\Files tidak ditemukan otomatis (AppData Windows / Wine prefix Linux).\n"
+                "Silakan gunakan tombol 'Pilih Folder' secara manual.",
                 parent=self.root,
             )
             return
@@ -538,7 +557,10 @@ class NonAutoExecutorApp:
         picker.title("Pilih Terminal MT5")
         picker.configure(bg=BG_MAIN)
         picker.geometry("460x220")
-        picker.attributes("-topmost", True)
+        try:
+            picker.attributes("-topmost", True)
+        except tk.TclError:
+            pass
         picker.transient(self.root)
         picker.grab_set()
 

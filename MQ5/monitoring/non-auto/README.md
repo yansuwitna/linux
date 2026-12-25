@@ -22,6 +22,7 @@ non-auto/
 ├── config.json                 # Koordinat (LOT, BUY, SELL, CLOSE) & path sinyal
 ├── requirements.txt            # Dependensi Python (pyautogui)
 ├── start_executor.bat          # Shortcut klik ganda di Windows
+├── start_linux.sh              # Launcher Linux VPS (X11 + Wine)
 └── README.md                   # Panduan ini
 ```
 
@@ -71,6 +72,14 @@ Pastikan Python 3.10+ sudah terpasang dengan dukungan `tkinter`, lalu buka Comma
 pip install -r requirements.txt
 python python_executor\main.py
 ```
+
+### Opsi D — Menjalankan di Linux VPS (X11 / TigerVNC + Wine)
+Pastikan login ke sesi **X11** (bukan Wayland) dan paket `python3-tk python3-dev scrot python3-xlib xclip` sudah terpasang, lalu jalankan:
+```bash
+chmod +x start_linux.sh
+./start_linux.sh
+```
+Tombol **`Auto MT5`** otomatis memindai Wine prefix (`~/.wine`, Bottles, PlayOnLinux, `WINEPREFIX`). Kalibrasi ulang koordinat langsung di layar Linux VNC.
 
 ---
 

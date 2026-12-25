@@ -8,7 +8,7 @@
   "close_click_interval_sec": 0.35,
   "max_close_clicks": 20,
   "max_close_duration_sec": 15.0,
-  "window_alpha": 0.85,
+  "window_alpha": 0.55,
   "always_on_top": true,
   "coordinates": {
     "LOT": {
