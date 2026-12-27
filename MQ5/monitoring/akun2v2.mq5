@@ -11,7 +11,7 @@
 //--- Input Parameters
 input group "=== 1. Pengaturan Modal & Target ==="
 input double InpModal                = 1000.0; // Modal Awal (USD)
-input double InpPersentaseKeuntungan = 1.0;    // Target Keuntungan Berjalan (% Modal, 0=Off)
+input double InpPersentaseKeuntungan = 1.0;    // Target Keuntungan per Transaksi (% Modal, 0=Off)
 input bool   InpTungguCandleBaru     = true;   // Tunggu Candle Baru Setelah Close %
 input double InpPengaliKeuntungan    = 1.0;    // Pengali Keuntungan (Tampilan)
 
@@ -198,7 +198,7 @@ void ProcessEA()
 
    int    totalPositions     = buyCount + sellCount;
    double keuntunganBerjalan = buyProfit + sellProfit;
-   double targetKeuntungan   = GetTargetKeuntunganPersen();
+   double targetKeuntungan   = GetTargetKeuntunganPersen(totalPositions);
 
    if(totalPositions == 0)
       g_closingAll = false;
@@ -206,9 +206,11 @@ void ProcessEA()
    // 1. Cek Kondisi Penutupan (Close All)
    if(!g_closingAll && totalPositions > 0 && targetKeuntungan > 0.0 && keuntunganBerjalan >= targetKeuntungan)
    {
+      double targetPersenAktif = GetTargetPersenAktif(totalPositions);
       g_closingAll = true;
       Print("Target persentase keuntungan tercapai! Keuntungan berjalan: ", FormatAngka(keuntunganBerjalan),
-            " >= Target (", DoubleToString(InpPersentaseKeuntungan, 2), "%): ", FormatAngka(targetKeuntungan));
+            " >= Target (", totalPositions, " trx x ", DoubleToString(InpPersentaseKeuntungan, 2),
+            "% = ", DoubleToString(targetPersenAktif, 2), "%): ", FormatAngka(targetKeuntungan));
    }
 
    if(g_closingAll)
@@ -528,14 +530,26 @@ void GetPositionsInfo(int &buyCount, int &sellCount,
 }
 
 //+------------------------------------------------------------------+
-//| Menghitung nominal target keuntungan berjalan dari % modal       |
+//| Menghitung persentase target aktif sesuai jumlah transaksi       |
 //+------------------------------------------------------------------+
-double GetTargetKeuntunganPersen()
+double GetTargetPersenAktif(int totalPositions)
 {
-   if(InpModal <= 0.0 || InpPersentaseKeuntungan <= 0.0)
+   if(InpModal <= 0.0 || InpPersentaseKeuntungan <= 0.0 || totalPositions <= 0)
       return(0.0);
 
-   return(InpModal * (InpPersentaseKeuntungan / 100.0));
+   return(InpPersentaseKeuntungan * totalPositions);
+}
+
+//+------------------------------------------------------------------+
+//| Menghitung nominal target keuntungan berjalan dari % modal       |
+//+------------------------------------------------------------------+
+double GetTargetKeuntunganPersen(int totalPositions)
+{
+   double targetPersen = GetTargetPersenAktif(totalPositions);
+   if(targetPersen <= 0.0)
+      return(0.0);
+
+   return((InpModal * targetPersen) / 100.0);
 }
 
 //+------------------------------------------------------------------+
@@ -710,10 +724,17 @@ void UpdateChartInfo(int buyCount, int sellCount,
    int    jmlTransaksi     = buyCount + sellCount;
    double totalLot         = buyLot + sellLot;
    double keuntunganGrup   = buyProfit + sellProfit;
-   double targetKeuntungan = GetTargetKeuntunganPersen();
-   string targetText       = (targetKeuntungan > 0.0)
-                             ? (FormatAngka(targetKeuntungan) + " (" + DoubleToString(InpPersentaseKeuntungan, 2) + "%)")
-                             : "Nonaktif";
+   bool   targetAktif      = (InpModal > 0.0 && InpPersentaseKeuntungan > 0.0);
+   double targetPersen     = GetTargetPersenAktif(jmlTransaksi);
+   double targetKeuntungan = GetTargetKeuntunganPersen(jmlTransaksi);
+   string targetText       = "Nonaktif";
+   if(targetAktif)
+   {
+      if(jmlTransaksi > 0)
+         targetText = FormatAngka(targetKeuntungan) + " (" + DoubleToString(targetPersen, 2) + "% / " + IntegerToString(jmlTransaksi) + " trx)";
+      else
+         targetText = FormatAngka(0.0) + " (0.00% | " + DoubleToString(InpPersentaseKeuntungan, 2) + "%/trx)";
+   }
 
    string maxLayerText = (InpMaxLayer > 0) ? ("/" + IntegerToString(InpMaxLayer)) : "";
 
@@ -752,7 +773,7 @@ void UpdateChartInfo(int buyCount, int sellCount,
    color totalClr  = (keuntunganTotal >= 0) ? clrLimeGreen : clrTomato;
    color realClr   = (keuntunganReal >= 0)  ? clrLimeGreen : clrTomato;
    color grupClr   = (keuntunganGrup >= 0)  ? clrLimeGreen : clrTomato;
-   color targetClr = (targetKeuntungan > 0.0) ? clrKhaki : clrSilver;
+   color targetClr = targetAktif ? clrKhaki : clrSilver;
    color atrClr    = !InpGunakanATR ? clrSilver : (atrBlocked ? clrTomato : clrLimeGreen);
    color spreadClr = (!InpGunakanSpreadFilter || InpMaxSpreadPoints <= 0) ? clrSilver : (spreadBlocked ? clrTomato : clrLimeGreen);
    color waitClr   = (g_buyWaitStart > 0 || g_sellWaitStart > 0) ? clrGold : clrSilver;
