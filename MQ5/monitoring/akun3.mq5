@@ -16,25 +16,52 @@ enum ENUM_MATA_UANG
    MATA_UANG_IDR = 1  // IDR (Rp)
 };
 
-//--- Input Utama
-input group "=== Pengaturan Utama ==="
-input double         InpModal             = 1000000000;        // Modal Awal
-input double         InpJarakGrid         = 10000;         // Jarak Grid (Points)
-input double         InpLot               = 0.01;          // Lot Awal
-input double         InpMartingale        = 2;           // Martingler (Pengali Lot)
-input int            InpMartingaleSame    = 1;             // Martingler Sama (Tx per Level Lot)
-input double         InpTutupKeuntungan   = 1000000;          // Tutup Keuntungan per Sisi (Buy/Sell)
-input double         InpPengaliKeuntungan = 0.01;           // Pengali Keuntungan
-input ENUM_MATA_UANG InpMataUang          = MATA_UANG_IDR; // Mata Uang (USD / IDR)
+//==================================================================
+// 1. PENGATURAN UTAMA (MODAL, GRID & LOT)
+//==================================================================
+input group "=== 1. Pengaturan Utama ==="
+input double         InpModal                  = 1000000000;    // Modal Awal
+input double         InpJarakGrid              = 10000;         // Jarak Grid (Points)
+input double         InpLot                    = 0.01;          // Lot Awal
+input double         InpMartingale             = 2;             // Martingler (Pengali Lot)
+input int            InpMartingaleSame         = 1;             // Martingler Sama (Tx per Level Lot)
+input double         InpPengaliKeuntungan      = 0.01;          // Pengali Keuntungan Real (Tampilan)
+input ENUM_MATA_UANG InpMataUang               = MATA_UANG_IDR; // Mata Uang (USD / IDR)
 
-//--- Input Pendukung
-input group "=== Pengaturan Grid & Tampilan ==="
-input int            InpMaxGridLevel      = 50;            // Maksimal Level Grid per Sisi
-input ulong          InpMagicNumber       = 20260303;      // Magic Number
-input ulong          InpSlippage          = 30;            // Slippage (Points)
-input bool           InpTampilDesimal     = false;          // Tampilkan 2 Digit Desimal
-input int            InpPanelX            = 12;            // Posisi X Tabel Info
-input int            InpPanelY            = 200;            // Posisi Y Tabel Info
+//==================================================================
+// 2. PENGATURAN TARGET & KELIPATAN KEUNTUNGAN
+//==================================================================
+input group "=== 2. Target & Kelipatan Keuntungan ==="
+input double         InpTutupKeuntungan        = 1000000;       // Tutup Keuntungan Dasar per Sisi (Buy/Sell)
+input bool           InpGunakanKelipatanProfit = true;          // Aktifkan Kelipatan per Jumlah Tx (true=Aktif, false=Tetap)
+
+//==================================================================
+// 3. PENGATURAN WAKTU JEDA TRANSAKSI #2, #3, DST. (OPSI B)
+//==================================================================
+input group "=== 3. Waktu Jeda Transaksi #2+ ==="
+input bool           InpGunakanJeda            = true;          // Aktifkan Waktu Jeda Tx #2+ (true=Aktif, false=Nonaktif)
+input int            InpWaktuJedaDetik         = 5;             // Durasi Jeda Konfirmasi Level (Detik, 0=Off)
+
+//==================================================================
+// 4. PENGATURAN FILTER ATR (ANTI-SPIKE TRANSAKSI #2+)
+//==================================================================
+input group "=== 4. Filter ATR (Anti-Spike Tx #2+) ==="
+input bool           InpGunakanATR             = true;          // Aktifkan Filter ATR Tx #2+ (true=Aktif, false=Nonaktif)
+input int            InpAtrPeriod              = 14;            // Periode ATR
+input double         InpAtrRiseRatio           = 1.25;          // Rasio Lonjakan ATR[0]/ATR[1] (0=Off)
+input double         InpAtrSpikeMult           = 3.0;           // Pengali Spike True Range Candle[0] vs ATR[1] (0=Off)
+input double         InpMaxAtrPoints           = 0.0;           // Batas Maksimal ATR Berjalan (Points, 0=Off)
+
+//==================================================================
+// 5. PENGATURAN GRID & TAMPILAN
+//==================================================================
+input group "=== 5. Pengaturan Grid & Tampilan ==="
+input int            InpMaxGridLevel           = 50;            // Maksimal Level Grid per Sisi
+input ulong          InpMagicNumber            = 20260303;      // Magic Number
+input ulong          InpSlippage               = 30;            // Slippage (Points)
+input bool           InpTampilDesimal            = false;         // Tampilkan 2 Digit Desimal
+input int            InpPanelX                 = 12;            // Posisi X Tabel Info
+input int            InpPanelY                 = 200;           // Posisi Y Tabel Info
 
 //--- Struct Status Posisi & Pending Order
 struct SGridState
@@ -59,6 +86,7 @@ struct SGridState
 //--- Global Variables
 CTrade   trade;
 string   g_prefix            = "AKUN3_";
+int      g_handleATR         = INVALID_HANDLE;
 bool     g_closingBuy        = false;
 bool     g_closingSell       = false;
 double   g_nextBuyUp         = 0.0;
@@ -72,12 +100,25 @@ string   g_gvSellDownKey     = "";
 datetime g_lastErrorTime     = 0;
 datetime g_lastBuyRetryTime  = 0;
 datetime g_lastSellRetryTime = 0;
+datetime g_buyWaitStart      = 0;
+datetime g_sellWaitStart     = 0;
+int      g_buyWaitDir        = 0;
+int      g_sellWaitDir       = 0;
 
 //+------------------------------------------------------------------+
 //| Expert initialization function                                   |
 //+------------------------------------------------------------------+
 int OnInit()
 {
+   g_closingBuy        = false;
+   g_closingSell       = false;
+   g_lastBuyRetryTime  = 0;
+   g_lastSellRetryTime = 0;
+   g_buyWaitStart      = 0;
+   g_sellWaitStart     = 0;
+   g_buyWaitDir        = 0;
+   g_sellWaitDir       = 0;
+
    if(InpJarakGrid <= 0.0)
    {
       Print("ERROR: InpJarakGrid harus lebih besar dari 0.");
@@ -98,11 +139,30 @@ int OnInit()
       Print("ERROR: InpMartingaleSame minimal 1.");
       return(INIT_PARAMETERS_INCORRECT);
    }
+   if(InpGunakanATR && InpAtrPeriod < 1)
+   {
+      Print("ERROR: InpAtrPeriod minimal 1 saat Filter ATR diaktifkan.");
+      return(INIT_PARAMETERS_INCORRECT);
+   }
+   if(InpGunakanJeda && InpWaktuJedaDetik < 0)
+   {
+      Print("PERINGATAN: InpWaktuJedaDetik < 0, waktu jeda dianggap nonaktif (0 detik).");
+   }
 
    trade.SetExpertMagicNumber(InpMagicNumber);
    trade.SetDeviationInPoints(InpSlippage);
    trade.SetTypeFillingBySymbol(_Symbol);
    trade.SetAsyncMode(false);
+
+   if(InpGunakanATR)
+   {
+      g_handleATR = iATR(_Symbol, _Period, InpAtrPeriod);
+      if(g_handleATR == INVALID_HANDLE)
+      {
+         Print("ERROR: Gagal membuat handle ATR. Error: ", GetLastError());
+         return(INIT_FAILED);
+      }
+   }
 
    // Kunci GlobalVariable terminal untuk menjaga level tersembunyi saat EA restart/ganti timeframe
    BuildGlobalVarKeys();
@@ -138,15 +198,26 @@ int OnInit()
    else
       ResetSellVirtualGrid();
 
+   bool   atrBlocked = false;
+   double atrPoints  = 0.0;
+   string atrReason  = "";
+   CheckAtrFilter(atrBlocked, atrPoints, atrReason);
+
    // Tampilkan tabel info segera saat EA dipasang
-   UpdateChartInfo(st);
+   UpdateChartInfo(st, atrBlocked, atrPoints, atrReason);
+
+   // Timer 1 detik agar countdown waktu jeda tetap akurat walau tick sepi
+   EventSetTimer(1);
 
    Print("EA akun3.mq5 (Dual Entry + TP Per Sisi + Grid 2 Arah Tersembunyi) berhasil diinisialisasi | Simbol: ", _Symbol,
          " | Grid: ", InpJarakGrid, " pts",
          " | Lot: ", InpLot,
          " | Martingler: ", InpMartingale,
          " | Sama: ", InpMartingaleSame,
-         " | Target/Sisi: ", FormatUang(InpTutupKeuntungan));
+         " | Target Dasar/Sisi: ", FormatUang(InpTutupKeuntungan),
+         " | Kelipatan Tx: ", (InpGunakanKelipatanProfit ? "Aktif" : "Tetap"),
+         " | Jeda Tx #2+: ", (IsWaitActive() ? (IntegerToString(InpWaktuJedaDetik) + " dtk") : "Nonaktif"),
+         " | Filter ATR Tx #2+: ", (InpGunakanATR ? ("Aktif (P=" + IntegerToString(InpAtrPeriod) + ")") : "Nonaktif"));
 
    return(INIT_SUCCEEDED);
 }
@@ -156,6 +227,12 @@ int OnInit()
 //+------------------------------------------------------------------+
 void OnDeinit(const int reason)
 {
+   EventKillTimer();
+   if(g_handleATR != INVALID_HANDLE)
+   {
+      IndicatorRelease(g_handleATR);
+      g_handleATR = INVALID_HANDLE;
+   }
    ObjectsDeleteAll(0, g_prefix);
    ChartRedraw(0);
 }
@@ -165,21 +242,43 @@ void OnDeinit(const int reason)
 //+------------------------------------------------------------------+
 void OnTick()
 {
+   ProcessEA();
+}
+
+//+------------------------------------------------------------------+
+//| Expert timer function (1 detik untuk countdown waktu jeda)       |
+//+------------------------------------------------------------------+
+void OnTimer()
+{
+   ProcessEA();
+}
+
+//+------------------------------------------------------------------+
+//| Logika utama EA (dipanggil dari OnTick dan OnTimer)              |
+//+------------------------------------------------------------------+
+void ProcessEA()
+{
    SGridState st;
    CollectGridState(st);
 
    bool canTrade = (bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) &&
                    (bool)MQLInfoInteger(MQL_TRADE_ALLOWED);
 
-   // Jalankan sisi BUY & SELL secara independen (TP & penutupan per sisi, entry langsung saat sisi kosong)
-   bool changedBuy  = ProcessBuySide(st, canTrade);
-   bool changedSell = ProcessSellSide(st, canTrade);
+   // Evaluasi Filter ATR (hanya memblokir transaksi #2, #3, dst.; tidak memblokir #1 & Close)
+   bool   atrBlocked = false;
+   double atrPoints  = 0.0;
+   string atrReason  = "";
+   CheckAtrFilter(atrBlocked, atrPoints, atrReason);
+
+   // Jalankan sisi BUY & SELL secara independen (TP & penutupan per sisi, entry #1 langsung saat sisi kosong)
+   bool changedBuy  = ProcessBuySide(st, canTrade, atrBlocked);
+   bool changedSell = ProcessSellSide(st, canTrade, atrBlocked);
 
    if(changedBuy || changedSell)
       CollectGridState(st);
 
    // Perbarui tabel informasi di grafik
-   UpdateChartInfo(st);
+   UpdateChartInfo(st, atrBlocked, atrPoints, atrReason);
 }
 
 //+------------------------------------------------------------------+
@@ -313,21 +412,23 @@ void ResetSideVirtualGrid(string key, double &priceVar)
 }
 
 //+------------------------------------------------------------------+
-//| Reset kedua batas (atas & bawah) grid BUY                        |
+//| Reset kedua batas (atas & bawah) grid BUY & timer jeda           |
 //+------------------------------------------------------------------+
 void ResetBuyVirtualGrid()
 {
    ResetSideVirtualGrid(g_gvBuyUpKey, g_nextBuyUp);
    ResetSideVirtualGrid(g_gvBuyDownKey, g_nextBuyDown);
+   ResetWaitState(g_buyWaitStart, g_buyWaitDir);
 }
 
 //+------------------------------------------------------------------+
-//| Reset kedua batas (atas & bawah) grid SELL                       |
+//| Reset kedua batas (atas & bawah) grid SELL & timer jeda          |
 //+------------------------------------------------------------------+
 void ResetSellVirtualGrid()
 {
    ResetSideVirtualGrid(g_gvSellUpKey, g_nextSellUp);
    ResetSideVirtualGrid(g_gvSellDownKey, g_nextSellDown);
+   ResetWaitState(g_sellWaitStart, g_sellWaitDir);
 }
 
 //+------------------------------------------------------------------+
@@ -495,18 +596,176 @@ bool OpenInitialSell(SGridState &st)
 }
 
 //+------------------------------------------------------------------+
+//| Cek apakah waktu jeda transaksi #2+ sedang aktif                 |
+//+------------------------------------------------------------------+
+bool IsWaitActive()
+{
+   return(InpGunakanJeda && InpWaktuJedaDetik > 0);
+}
+
+//+------------------------------------------------------------------+
+//| Reset state timer waktu jeda untuk satu sisi                     |
+//+------------------------------------------------------------------+
+void ResetWaitState(datetime &waitStart, int &waitDir)
+{
+   waitStart = 0;
+   waitDir   = 0;
+}
+
+//+------------------------------------------------------------------+
+//| Hitung target tutup keuntungan per sisi (tetap atau linear)      |
+//+------------------------------------------------------------------+
+double CalcSideTargetProfit(int sideCount)
+{
+   if(InpTutupKeuntungan <= 0.0)
+      return(0.0);
+   if(!InpGunakanKelipatanProfit)
+      return(InpTutupKeuntungan);
+   if(sideCount <= 0)
+      return(0.0);
+   return(InpTutupKeuntungan * (double)sideCount);
+}
+
+//+------------------------------------------------------------------+
+//| Cek Filter ATR (deteksi lonjakan ATR & spike candle berjalan)    |
+//+------------------------------------------------------------------+
+void CheckAtrFilter(bool &isBlocked, double &atrPointsOut, string &statusReason)
+{
+   isBlocked    = false;
+   atrPointsOut = 0.0;
+   statusReason = "Nonaktif";
+
+   if(!InpGunakanATR)
+      return;
+
+   if(g_handleATR == INVALID_HANDLE)
+   {
+      isBlocked    = true;
+      statusReason = "Handle ATR invalid";
+      return;
+   }
+
+   double atr[];
+   ArraySetAsSeries(atr, true);
+   if(CopyBuffer(g_handleATR, 0, 0, 2, atr) < 2)
+   {
+      isBlocked    = true;
+      statusReason = "Memuat data ATR";
+      return;
+   }
+
+   double atr0 = atr[0];
+   double atr1 = atr[1];
+   atrPointsOut = (_Point > 0.0) ? (atr0 / _Point) : 0.0;
+
+   if(InpMaxAtrPoints > 0.0 && atrPointsOut >= InpMaxAtrPoints)
+   {
+      isBlocked    = true;
+      statusReason = "ATR > Max";
+      return;
+   }
+
+   if(atr1 > 0.0)
+   {
+      if(InpAtrRiseRatio > 0.0 && atr0 >= atr1 * InpAtrRiseRatio)
+      {
+         isBlocked    = true;
+         statusReason = "Lonjakan ATR";
+         return;
+      }
+
+      if(InpAtrSpikeMult > 0.0)
+      {
+         double high0  = iHigh(_Symbol, _Period, 0);
+         double low0   = iLow(_Symbol, _Period, 0);
+         double close1 = iClose(_Symbol, _Period, 1);
+         if(high0 > 0.0 && low0 > 0.0 && close1 > 0.0)
+         {
+            double tr0 = MathMax(high0 - low0,
+                         MathMax(MathAbs(high0 - close1), MathAbs(low0 - close1)));
+            if(tr0 >= atr1 * InpAtrSpikeMult)
+            {
+               isBlocked    = true;
+               statusReason = "Spike Candle";
+               return;
+            }
+         }
+      }
+   }
+
+   statusReason = "Aman";
+}
+
+//+------------------------------------------------------------------+
+//| Evaluasi timer konfirmasi level bertahan (Opsi B) untuk Tx #2+   |
+//+------------------------------------------------------------------+
+bool CheckWaitTimer(string sideLabel, int nextIdx, string dirLabel, int curDir,
+                    bool conditionsMet, bool atrBlocked, datetime now,
+                    datetime &waitStart, int &waitDir)
+{
+   if(!conditionsMet)
+   {
+      if(waitStart != 0)
+      {
+         string reason = atrBlocked ? "Filter ATR memblokir" : "harga keluar dari level grid";
+         Print("Jeda ", sideLabel, " #", IntegerToString(nextIdx),
+               " dibatalkan/reset (", reason, ").");
+         ResetWaitState(waitStart, waitDir);
+      }
+      return(false);
+   }
+
+   if(!IsWaitActive())
+   {
+      ResetWaitState(waitStart, waitDir);
+      return(true);
+   }
+
+   if(waitStart != 0 && curDir != waitDir)
+   {
+      Print("Jeda ", sideLabel, " #", IntegerToString(nextIdx),
+            " di-reset karena arah trigger berubah ke [", dirLabel, "].");
+      ResetWaitState(waitStart, waitDir);
+   }
+
+   if(waitStart == 0)
+   {
+      waitStart = now;
+      waitDir   = curDir;
+      Print("Syarat ", sideLabel, " #", IntegerToString(nextIdx),
+            " [", dirLabel, "] terpenuhi. Memulai waktu jeda ",
+            InpWaktuJedaDetik, " detik...");
+      return(false);
+   }
+
+   if(now < waitStart)
+   {
+      waitStart = now;
+      return(false);
+   }
+
+   long elapsed = (long)(now - waitStart);
+   if(elapsed < InpWaktuJedaDetik)
+      return(false);
+
+   return(true);
+}
+
+//+------------------------------------------------------------------+
 //| Kelola siklus BUY independen (TP, close, re-entry, grid 2 arah)  |
 //+------------------------------------------------------------------+
-bool ProcessBuySide(SGridState &st, bool canTrade)
+bool ProcessBuySide(SGridState &st, bool canTrade, bool atrBlocked)
 {
    bool     changed   = false;
    datetime now       = TimeCurrent();
    double   gridStep  = InpJarakGrid * _Point;
    int      maxLevels = MathMax(1, InpMaxGridLevel);
+   double   targetBuy = CalcSideTargetProfit(st.buyCount);
 
    // 1. Jika sedang menutup semua BUY (retry sampai seluruh transaksi BUY benar-benar tertutup)
    if(g_closingBuy)
    {
+      ResetWaitState(g_buyWaitStart, g_buyWaitDir);
       if(!canTrade) return false;
 
       if(st.buyStopCount > 0) DeleteSidePendingOrders(ORDER_TYPE_BUY_STOP);
@@ -521,7 +780,7 @@ bool ProcessBuySide(SGridState &st, bool canTrade)
       if(remPos > 0 || remPend > 0)
          return true;
 
-      // Semua transaksi BUY sudah tertutup -> reset & langsung beli BUY baru
+      // Semua transaksi BUY sudah tertutup -> reset & langsung beli BUY #1 baru (tidak diblokir ATR/jeda)
       g_closingBuy       = false;
       g_lastBuyRetryTime = 0;
       ResetBuyVirtualGrid();
@@ -531,12 +790,13 @@ bool ProcessBuySide(SGridState &st, bool canTrade)
    }
 
    // 2. Cek apakah profit sisi BUY sudah mencapai target (hanya BUY yang ditutup)
-   if(st.buyCount > 0 && InpTutupKeuntungan > 0.0 && st.buyProfit >= InpTutupKeuntungan)
+   if(st.buyCount > 0 && targetBuy > 0.0 && st.buyProfit >= targetBuy)
    {
+      ResetWaitState(g_buyWaitStart, g_buyWaitDir);
       if(!canTrade) return false;
 
       Print("TARGET BUY TERCAPAI! Profit BUY: ", FormatUang(st.buyProfit),
-            " >= Target: ", FormatUang(InpTutupKeuntungan),
+            " >= Target (", st.buyCount, " tx): ", FormatUang(targetBuy),
             " | Menutup semua posisi BUY saja...");
 
       g_closingBuy = true;
@@ -560,12 +820,16 @@ bool ProcessBuySide(SGridState &st, bool canTrade)
       return true;
    }
 
-   if(!canTrade) return false;
+   if(!canTrade)
+   {
+      ResetWaitState(g_buyWaitStart, g_buyWaitDir);
+      return false;
+   }
 
-   // 3. Jika belum ada transaksi BUY sama sekali -> langsung buka BUY #1
+   // 3. Jika belum ada transaksi BUY sama sekali -> langsung buka BUY #1 (tidak diblokir ATR/jeda)
    if(st.buyCount == 0)
    {
-      if(g_nextBuyUp > 0.0 || g_nextBuyDown > 0.0)
+      if(g_nextBuyUp > 0.0 || g_nextBuyDown > 0.0 || g_buyWaitStart != 0)
          ResetBuyVirtualGrid();
 
       if(now >= g_lastBuyRetryTime)
@@ -573,7 +837,13 @@ bool ProcessBuySide(SGridState &st, bool canTrade)
       return changed;
    }
 
-   // 4. BUY aktif -> pantau grid 2 arah tersembunyi sisi BUY (naik & turun)
+   // 4. BUY aktif -> pantau grid 2 arah tersembunyi sisi BUY (transaksi #2, #3, dst. pakai Filter ATR & Jeda)
+   if(st.buyCount >= maxLevels)
+   {
+      ResetWaitState(g_buyWaitStart, g_buyWaitDir);
+      return changed;
+   }
+
    if(g_nextBuyUp <= 0.0 || g_nextBuyDown <= 0.0)
       RestoreBuyVirtualGrid(st);
 
@@ -583,18 +853,27 @@ bool ProcessBuySide(SGridState &st, bool canTrade)
       if(!SymbolInfoTick(_Symbol, tick) || tick.ask <= 0.0)
          break;
 
-      bool hitUp   = (g_nextBuyUp > 0.0 && tick.ask >= g_nextBuyUp);
-      bool hitDown = (g_nextBuyDown > 0.0 && tick.ask <= g_nextBuyDown);
-      if(!hitUp && !hitDown)
+      bool   hitUp    = (g_nextBuyUp > 0.0 && tick.ask >= g_nextBuyUp);
+      bool   hitDown  = (g_nextBuyDown > 0.0 && tick.ask <= g_nextBuyDown);
+      bool   gridMet  = (hitUp || hitDown);
+      int    curDir   = hitUp ? 1 : (hitDown ? -1 : 0);
+      string dirLabel = hitUp ? "NAIK" : (hitDown ? "TURUN" : "");
+
+      bool conditionsMet = (gridMet && !atrBlocked);
+      if(!CheckWaitTimer("BUY", st.buyCount + 1, dirLabel, curDir, conditionsMet, atrBlocked, now,
+                         g_buyWaitStart, g_buyWaitDir))
          break;
 
       double triggerPrice = hitUp ? g_nextBuyUp : g_nextBuyDown;
-      string dirLabel     = hitUp ? "NAIK" : "TURUN";
       double lot          = CalcLot(st.buyCount);
       string comment      = "A3_B_" + IntegerToString(st.buyCount + 1);
 
       bool sent    = trade.Buy(lot, _Symbol, 0.0, 0.0, 0.0, comment);
       uint retcode = trade.ResultRetcode();
+
+      // Reset timer setelah percobaan eksekusi (transaksi berikutnya mulai hitung jeda baru)
+      ResetWaitState(g_buyWaitStart, g_buyWaitDir);
+
       if(sent && (retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_DONE_PARTIAL))
       {
          st.buyCount++;
@@ -618,6 +897,9 @@ bool ProcessBuySide(SGridState &st, bool canTrade)
                " | Level: ", DoubleToString(triggerPrice, _Digits),
                " | Fill: ", DoubleToString(fillPx, _Digits),
                " | Lot: ", DoubleToString(lot, VolumeDigits()));
+
+         if(IsWaitActive())
+            break;
       }
       else
       {
@@ -638,16 +920,18 @@ bool ProcessBuySide(SGridState &st, bool canTrade)
 //+------------------------------------------------------------------+
 //| Kelola siklus SELL independen (TP, close, re-entry, grid 2 arah) |
 //+------------------------------------------------------------------+
-bool ProcessSellSide(SGridState &st, bool canTrade)
+bool ProcessSellSide(SGridState &st, bool canTrade, bool atrBlocked)
 {
-   bool     changed   = false;
-   datetime now       = TimeCurrent();
-   double   gridStep  = InpJarakGrid * _Point;
-   int      maxLevels = MathMax(1, InpMaxGridLevel);
+   bool     changed    = false;
+   datetime now        = TimeCurrent();
+   double   gridStep   = InpJarakGrid * _Point;
+   int      maxLevels  = MathMax(1, InpMaxGridLevel);
+   double   targetSell = CalcSideTargetProfit(st.sellCount);
 
    // 1. Jika sedang menutup semua SELL (retry sampai seluruh transaksi SELL benar-benar tertutup)
    if(g_closingSell)
    {
+      ResetWaitState(g_sellWaitStart, g_sellWaitDir);
       if(!canTrade) return false;
 
       if(st.sellStopCount > 0) DeleteSidePendingOrders(ORDER_TYPE_SELL_STOP);
@@ -662,7 +946,7 @@ bool ProcessSellSide(SGridState &st, bool canTrade)
       if(remPos > 0 || remPend > 0)
          return true;
 
-      // Semua transaksi SELL sudah tertutup -> reset & langsung jual SELL baru
+      // Semua transaksi SELL sudah tertutup -> reset & langsung jual SELL #1 baru (tidak diblokir ATR/jeda)
       g_closingSell       = false;
       g_lastSellRetryTime = 0;
       ResetSellVirtualGrid();
@@ -672,12 +956,13 @@ bool ProcessSellSide(SGridState &st, bool canTrade)
    }
 
    // 2. Cek apakah profit sisi SELL sudah mencapai target (hanya SELL yang ditutup)
-   if(st.sellCount > 0 && InpTutupKeuntungan > 0.0 && st.sellProfit >= InpTutupKeuntungan)
+   if(st.sellCount > 0 && targetSell > 0.0 && st.sellProfit >= targetSell)
    {
+      ResetWaitState(g_sellWaitStart, g_sellWaitDir);
       if(!canTrade) return false;
 
       Print("TARGET SELL TERCAPAI! Profit SELL: ", FormatUang(st.sellProfit),
-            " >= Target: ", FormatUang(InpTutupKeuntungan),
+            " >= Target (", st.sellCount, " tx): ", FormatUang(targetSell),
             " | Menutup semua posisi SELL saja...");
 
       g_closingSell = true;
@@ -701,12 +986,16 @@ bool ProcessSellSide(SGridState &st, bool canTrade)
       return true;
    }
 
-   if(!canTrade) return false;
+   if(!canTrade)
+   {
+      ResetWaitState(g_sellWaitStart, g_sellWaitDir);
+      return false;
+   }
 
-   // 3. Jika belum ada transaksi SELL sama sekali -> langsung buka SELL #1
+   // 3. Jika belum ada transaksi SELL sama sekali -> langsung buka SELL #1 (tidak diblokir ATR/jeda)
    if(st.sellCount == 0)
    {
-      if(g_nextSellUp > 0.0 || g_nextSellDown > 0.0)
+      if(g_nextSellUp > 0.0 || g_nextSellDown > 0.0 || g_sellWaitStart != 0)
          ResetSellVirtualGrid();
 
       if(now >= g_lastSellRetryTime)
@@ -714,7 +1003,13 @@ bool ProcessSellSide(SGridState &st, bool canTrade)
       return changed;
    }
 
-   // 4. SELL aktif -> pantau grid 2 arah tersembunyi sisi SELL (naik & turun)
+   // 4. SELL aktif -> pantau grid 2 arah tersembunyi sisi SELL (transaksi #2, #3, dst. pakai Filter ATR & Jeda)
+   if(st.sellCount >= maxLevels)
+   {
+      ResetWaitState(g_sellWaitStart, g_sellWaitDir);
+      return changed;
+   }
+
    if(g_nextSellUp <= 0.0 || g_nextSellDown <= 0.0)
       RestoreSellVirtualGrid(st);
 
@@ -724,18 +1019,27 @@ bool ProcessSellSide(SGridState &st, bool canTrade)
       if(!SymbolInfoTick(_Symbol, tick) || tick.bid <= 0.0)
          break;
 
-      bool hitUp   = (g_nextSellUp > 0.0 && tick.bid >= g_nextSellUp);
-      bool hitDown = (g_nextSellDown > 0.0 && tick.bid <= g_nextSellDown);
-      if(!hitUp && !hitDown)
+      bool   hitUp    = (g_nextSellUp > 0.0 && tick.bid >= g_nextSellUp);
+      bool   hitDown  = (g_nextSellDown > 0.0 && tick.bid <= g_nextSellDown);
+      bool   gridMet  = (hitUp || hitDown);
+      int    curDir   = hitUp ? 1 : (hitDown ? -1 : 0);
+      string dirLabel = hitUp ? "NAIK" : (hitDown ? "TURUN" : "");
+
+      bool conditionsMet = (gridMet && !atrBlocked);
+      if(!CheckWaitTimer("SELL", st.sellCount + 1, dirLabel, curDir, conditionsMet, atrBlocked, now,
+                         g_sellWaitStart, g_sellWaitDir))
          break;
 
       double triggerPrice = hitUp ? g_nextSellUp : g_nextSellDown;
-      string dirLabel     = hitUp ? "NAIK" : "TURUN";
       double lot          = CalcLot(st.sellCount);
       string comment      = "A3_S_" + IntegerToString(st.sellCount + 1);
 
       bool sent    = trade.Sell(lot, _Symbol, 0.0, 0.0, 0.0, comment);
       uint retcode = trade.ResultRetcode();
+
+      // Reset timer setelah percobaan eksekusi (transaksi berikutnya mulai hitung jeda baru)
+      ResetWaitState(g_sellWaitStart, g_sellWaitDir);
+
       if(sent && (retcode == TRADE_RETCODE_DONE || retcode == TRADE_RETCODE_DONE_PARTIAL))
       {
          st.sellCount++;
@@ -759,6 +1063,9 @@ bool ProcessSellSide(SGridState &st, bool canTrade)
                " | Level: ", DoubleToString(triggerPrice, _Digits),
                " | Fill: ", DoubleToString(fillPx, _Digits),
                " | Lot: ", DoubleToString(lot, VolumeDigits()));
+
+         if(IsWaitActive())
+            break;
       }
       else
       {
@@ -1013,74 +1320,196 @@ void SetTableRow(string id, string label, string value, int x, int y, int colonO
 }
 
 //+------------------------------------------------------------------+
+//| Format teks target profit per sisi beserta indikator kelipatan   |
+//+------------------------------------------------------------------+
+string FormatSideTargetText(int sideCount, double targetVal, color &clrOut)
+{
+   if(InpTutupKeuntungan <= 0.0)
+   {
+      clrOut = clrSilver;
+      return "Nonaktif";
+   }
+
+   if(!InpGunakanKelipatanProfit)
+   {
+      clrOut = clrKhaki;
+      return FormatUang(targetVal) + " (Tetap)";
+   }
+
+   if(sideCount > 0)
+   {
+      clrOut = clrKhaki;
+      return FormatUang(targetVal) + " (" + IntegerToString(sideCount) + "x)";
+   }
+
+   clrOut = clrSilver;
+   return FormatUang(0.0) + " (0x)";
+}
+
+//+------------------------------------------------------------------+
+//| Format teks kurang profit untuk mencapai target per sisi         |
+//+------------------------------------------------------------------+
+string FormatKurangText(int sideCount, double kurangVal, color &clrOut)
+{
+   if(InpTutupKeuntungan <= 0.0)
+   {
+      clrOut = clrSilver;
+      return "Nonaktif";
+   }
+
+   if(InpGunakanKelipatanProfit && sideCount == 0)
+   {
+      clrOut = clrSilver;
+      return FormatUang(0.0);
+   }
+
+   clrOut = (kurangVal <= 0.0) ? clrLimeGreen : clrGold;
+   return FormatUang(kurangVal);
+}
+
+//+------------------------------------------------------------------+
+//| Format teks countdown waktu jeda transaksi #2+                   |
+//+------------------------------------------------------------------+
+string FormatWaitStatus(datetime now, color &clrOut)
+{
+   if(!IsWaitActive())
+   {
+      clrOut = clrSilver;
+      return "Nonaktif";
+   }
+
+   string parts = "";
+   if(g_buyWaitStart > 0)
+   {
+      long el = MathMax(0, (long)(now - g_buyWaitStart));
+      parts += StringFormat("B:%d/%ds", (int)el, InpWaktuJedaDetik);
+   }
+   if(g_sellWaitStart > 0)
+   {
+      if(parts != "") parts += " | ";
+      long el = MathMax(0, (long)(now - g_sellWaitStart));
+      parts += StringFormat("S:%d/%ds", (int)el, InpWaktuJedaDetik);
+   }
+
+   if(parts != "")
+   {
+      clrOut = clrGold;
+      return parts;
+   }
+
+   clrOut = clrSilver;
+   return StringFormat("Standby (%d dtk)", InpWaktuJedaDetik);
+}
+
+//+------------------------------------------------------------------+
+//| Format teks status per sisi (Buy / Sell)                         |
+//+------------------------------------------------------------------+
+string FormatSideStatus(bool canTrade, bool isClosing, string closingText,
+                        int sideCount, datetime waitStart, bool atrBlocked,
+                        int maxLevels, datetime now, color &clrOut)
+{
+   if(!canTrade)
+   {
+      clrOut = clrOrangeRed;
+      return "AUTOTRADE NONAKTIF";
+   }
+   if(isClosing)
+   {
+      clrOut = clrGold;
+      return closingText;
+   }
+   if(sideCount > 0 && sideCount >= maxLevels)
+   {
+      clrOut = clrAqua;
+      return "AKTIF (MAX LEVEL)";
+   }
+   if(sideCount > 0 && atrBlocked)
+   {
+      clrOut = clrOrange;
+      return "AKTIF (ATR BLOKIR #2+)";
+   }
+   if(sideCount > 0 && waitStart > 0)
+   {
+      long el = MathMax(0, (long)(now - waitStart));
+      clrOut = clrGold;
+      return StringFormat("JEDA #%d (%d/%d dtk)", sideCount + 1, (int)el, InpWaktuJedaDetik);
+   }
+   if(sideCount > 0)
+   {
+      clrOut = clrLimeGreen;
+      return "AKTIF";
+   }
+
+   clrOut = clrKhaki;
+   return "MENUNGGU BUKA";
+}
+
+//+------------------------------------------------------------------+
 //| Tampilkan informasi EA dalam tabel ber-background di grafik      |
 //+------------------------------------------------------------------+
-void UpdateChartInfo(const SGridState &st)
+void UpdateChartInfo(const SGridState &st, bool atrBlocked, double atrPoints, string atrReason)
 {
    // Lewati redraw saat backtest non-visual agar pengujian cepat
    if(MQLInfoInteger(MQL_TESTER) && !MQLInfoInteger(MQL_VISUAL_MODE))
       return;
 
-   double saldo           = AccountInfoDouble(ACCOUNT_BALANCE);
-   double keuntungan      = saldo - InpModal;
-   double keuntunganReal  = keuntungan * InpPengaliKeuntungan;
-   double keuntunganTotal = st.buyProfit + st.sellProfit;
-   double kurangBuy       = InpTutupKeuntungan - st.buyProfit;
-   double kurangSell      = InpTutupKeuntungan - st.sellProfit;
+   datetime now            = TimeCurrent();
+   int      maxLevels      = MathMax(1, InpMaxGridLevel);
+   double   saldo          = AccountInfoDouble(ACCOUNT_BALANCE);
+   double   keuntungan     = saldo - InpModal;
+   double   keuntunganReal = keuntungan * InpPengaliKeuntungan;
+   double   keuntunganTotal = st.buyProfit + st.sellProfit;
+   double   targetBuy      = CalcSideTargetProfit(st.buyCount);
+   double   targetSell     = CalcSideTargetProfit(st.sellCount);
+   double   kurangBuy      = targetBuy - st.buyProfit;
+   double   kurangSell     = targetSell - st.sellProfit;
 
-   int    volDig          = VolumeDigits();
-   string curLabel        = (InpMataUang == MATA_UANG_IDR) ? "IDR" : "USD";
+   int    volDig   = VolumeDigits();
+   string curLabel = (InpMataUang == MATA_UANG_IDR) ? "IDR" : "USD";
 
-   bool   canTrade = (bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) &&
-                     (bool)MQLInfoInteger(MQL_TRADE_ALLOWED);
+   bool canTrade = (bool)TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) &&
+                   (bool)MQLInfoInteger(MQL_TRADE_ALLOWED);
 
-   string statusBuyText = "MENUNGGU BUKA";
-   color  statusBuyClr  = clrKhaki;
-   if(!canTrade)
-   {
-      statusBuyText = "AUTOTRADE NONAKTIF";
-      statusBuyClr  = clrOrangeRed;
-   }
-   else if(g_closingBuy)
-   {
-      statusBuyText = "MENUTUP BUY...";
-      statusBuyClr  = clrGold;
-   }
-   else if(st.buyCount > 0)
-   {
-      statusBuyText = "AKTIF";
-      statusBuyClr  = clrLimeGreen;
-   }
+   color  targetBuyClr  = clrKhaki;
+   color  targetSellClr = clrKhaki;
+   string targetBuyText  = FormatSideTargetText(st.buyCount, targetBuy, targetBuyClr);
+   string targetSellText = FormatSideTargetText(st.sellCount, targetSell, targetSellClr);
 
-   string statusSellText = "MENUNGGU BUKA";
+   color  kurangBuyClr  = clrGold;
+   color  kurangSellClr = clrGold;
+   string kurangBuyText  = FormatKurangText(st.buyCount, kurangBuy, kurangBuyClr);
+   string kurangSellText = FormatKurangText(st.sellCount, kurangSell, kurangSellClr);
+
+   string atrText = !InpGunakanATR
+                    ? "Nonaktif"
+                    : (atrBlocked
+                       ? StringFormat("BLOKIR: %s (%.0f pt)", atrReason, atrPoints)
+                       : StringFormat("%s (%.0f pt)", atrReason, atrPoints));
+   color  atrClr  = !InpGunakanATR ? clrSilver : (atrBlocked ? clrTomato : clrLimeGreen);
+
+   color  waitClr  = clrSilver;
+   string waitText = FormatWaitStatus(now, waitClr);
+
+   color  statusBuyClr   = clrKhaki;
    color  statusSellClr  = clrKhaki;
-   if(!canTrade)
-   {
-      statusSellText = "AUTOTRADE NONAKTIF";
-      statusSellClr  = clrOrangeRed;
-   }
-   else if(g_closingSell)
-   {
-      statusSellText = "MENUTUP SELL...";
-      statusSellClr  = clrGold;
-   }
-   else if(st.sellCount > 0)
-   {
-      statusSellText = "AKTIF";
-      statusSellClr  = clrLimeGreen;
-   }
+   string statusBuyText  = FormatSideStatus(canTrade, g_closingBuy, "MENUTUP BUY...",
+                                            st.buyCount, g_buyWaitStart, atrBlocked,
+                                            maxLevels, now, statusBuyClr);
+   string statusSellText = FormatSideStatus(canTrade, g_closingSell, "MENUTUP SELL...",
+                                            st.sellCount, g_sellWaitStart, atrBlocked,
+                                            maxLevels, now, statusSellClr);
 
    int x           = InpPanelX;
    int y           = InpPanelY;
-   int panelW      = 392;
+   int panelW      = 445;
    int rowH        = 19;
    int padX        = 12;
    int headerH     = 28;
    int colonOffset = 148;
    int valueOffset = 162;
 
-   // Tinggi panel dinamis sesuai jumlah baris (14 baris) + 3 garis pemisah
-   int panelH = headerH + 8 + (rowH * 14) + 26;
+   // Tinggi panel dinamis sesuai jumlah baris (17 baris) + 4 garis pemisah
+   int panelH = headerH + 8 + (rowH * 17) + (4 * 8) + 4;
 
    color bgMain     = C'20,25,33';
    color bgHeader   = C'31,42,58';
@@ -1091,22 +1520,20 @@ void UpdateChartInfo(const SGridState &st)
    SetRect("HDR",    x, y, panelW, headerH, bgHeader, borderClr, 1);
    SetText("TITLE",  "TABEL INFO EA AKUN 3  [" + curLabel + "]", x + padX, y + 6, clrGold, 10, "Consolas");
 
-   color profitClr     = (keuntungan >= 0.0)      ? clrLimeGreen : clrTomato;
-   color realClr       = (keuntunganReal >= 0.0)  ? clrLimeGreen : clrTomato;
-   color buyPnlClr     = (st.buyProfit >= 0.0)    ? clrLimeGreen : clrTomato;
-   color sellPnlClr    = (st.sellProfit >= 0.0)   ? clrLimeGreen : clrTomato;
-   color totalPnlClr   = (keuntunganTotal >= 0.0) ? clrLimeGreen : clrTomato;
-   color kurangBuyClr  = (kurangBuy <= 0.0)       ? clrLimeGreen : clrGold;
-   color kurangSellClr = (kurangSell <= 0.0)      ? clrLimeGreen : clrGold;
+   color profitClr   = (keuntungan >= 0.0)      ? clrLimeGreen : clrTomato;
+   color realClr     = (keuntunganReal >= 0.0)  ? clrLimeGreen : clrTomato;
+   color buyPnlClr   = (st.buyProfit >= 0.0)    ? clrLimeGreen : clrTomato;
+   color sellPnlClr  = (st.sellProfit >= 0.0)   ? clrLimeGreen : clrTomato;
+   color totalPnlClr = (keuntunganTotal >= 0.0) ? clrLimeGreen : clrTomato;
 
    int tx = x + padX;
    int ry = y + headerH + 8;
 
    // Bagian 1: Akun
-   SetTableRow("R1", "Modal",           FormatUang(InpModal),         tx, ry, colonOffset, valueOffset, clrWhite);       ry += rowH;
-   SetTableRow("R2", "Saldo",           FormatUang(saldo),            tx, ry, colonOffset, valueOffset, clrWhite);       ry += rowH;
-   SetTableRow("R3", "Keuntungan",      FormatUang(keuntungan),       tx, ry, colonOffset, valueOffset, profitClr);    ry += rowH;
-   SetTableRow("R4", "Keuntungan Real", FormatUang(keuntunganReal),   tx, ry, colonOffset, valueOffset, realClr);      ry += rowH;
+   SetTableRow("R1", "Modal",           FormatUang(InpModal),       tx, ry, colonOffset, valueOffset, clrWhite);    ry += rowH;
+   SetTableRow("R2", "Saldo",           FormatUang(saldo),          tx, ry, colonOffset, valueOffset, clrWhite);    ry += rowH;
+   SetTableRow("R3", "Keuntungan",      FormatUang(keuntungan),     tx, ry, colonOffset, valueOffset, profitClr);   ry += rowH;
+   SetTableRow("R4", "Keuntungan Real", FormatUang(keuntunganReal), tx, ry, colonOffset, valueOffset, realClr);     ry += rowH;
 
    ry += 3;
    SetRect("DIV1", tx, ry, panelW - (padX * 2), 1, dividerClr, dividerClr, 0);
@@ -1123,21 +1550,30 @@ void UpdateChartInfo(const SGridState &st)
    SetRect("DIV2", tx, ry, panelW - (padX * 2), 1, dividerClr, dividerClr, 0);
    ry += 5;
 
-   // Bagian 3: Keuntungan per Sisi
-   SetTableRow("R7",  "Keuntungan Buy",   FormatUang(st.buyProfit),       tx, ry, colonOffset, valueOffset, buyPnlClr);     ry += rowH;
-   SetTableRow("R8",  "Keuntungan Sell",  FormatUang(st.sellProfit),      tx, ry, colonOffset, valueOffset, sellPnlClr);    ry += rowH;
-   SetTableRow("R9",  "Target / Sisi",    FormatUang(InpTutupKeuntungan), tx, ry, colonOffset, valueOffset, clrKhaki);      ry += rowH;
-   SetTableRow("R10", "Kurang Buy",       FormatUang(kurangBuy),          tx, ry, colonOffset, valueOffset, kurangBuyClr);  ry += rowH;
-   SetTableRow("R11", "Kurang Sell",      FormatUang(kurangSell),         tx, ry, colonOffset, valueOffset, kurangSellClr); ry += rowH;
-   SetTableRow("R12", "Total Floating",   FormatUang(keuntunganTotal),    tx, ry, colonOffset, valueOffset, totalPnlClr);   ry += rowH;
+   // Bagian 3: Target & Keuntungan per Sisi
+   SetTableRow("R7",  "Keuntungan Buy",  FormatUang(st.buyProfit),    tx, ry, colonOffset, valueOffset, buyPnlClr);     ry += rowH;
+   SetTableRow("R8",  "Keuntungan Sell", FormatUang(st.sellProfit),   tx, ry, colonOffset, valueOffset, sellPnlClr);    ry += rowH;
+   SetTableRow("R9",  "Target Buy",      targetBuyText,               tx, ry, colonOffset, valueOffset, targetBuyClr);  ry += rowH;
+   SetTableRow("R10", "Target Sell",     targetSellText,              tx, ry, colonOffset, valueOffset, targetSellClr); ry += rowH;
+   SetTableRow("R11", "Kurang Buy",      kurangBuyText,               tx, ry, colonOffset, valueOffset, kurangBuyClr);  ry += rowH;
+   SetTableRow("R12", "Kurang Sell",     kurangSellText,              tx, ry, colonOffset, valueOffset, kurangSellClr); ry += rowH;
+   SetTableRow("R13", "Total Floating",  FormatUang(keuntunganTotal), tx, ry, colonOffset, valueOffset, totalPnlClr);   ry += rowH;
 
    ry += 3;
    SetRect("DIV3", tx, ry, panelW - (padX * 2), 1, dividerClr, dividerClr, 0);
    ry += 5;
 
-   // Bagian 4: Status per Sisi
-   SetTableRow("R13", "Status Buy",  statusBuyText,  tx, ry, colonOffset, valueOffset, statusBuyClr);  ry += rowH;
-   SetTableRow("R14", "Status Sell", statusSellText, tx, ry, colonOffset, valueOffset, statusSellClr);
+   // Bagian 4: Filter ATR & Waktu Jeda (Tx #2+)
+   SetTableRow("R14", "Filter ATR (#2+)", atrText,  tx, ry, colonOffset, valueOffset, atrClr);  ry += rowH;
+   SetTableRow("R15", "Jeda Tx (#2+)",    waitText, tx, ry, colonOffset, valueOffset, waitClr); ry += rowH;
+
+   ry += 3;
+   SetRect("DIV4", tx, ry, panelW - (padX * 2), 1, dividerClr, dividerClr, 0);
+   ry += 5;
+
+   // Bagian 5: Status per Sisi
+   SetTableRow("R16", "Status Buy",  statusBuyText,  tx, ry, colonOffset, valueOffset, statusBuyClr);  ry += rowH;
+   SetTableRow("R17", "Status Sell", statusSellText, tx, ry, colonOffset, valueOffset, statusSellClr);
 
    ChartRedraw(0);
 }
