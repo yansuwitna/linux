@@ -40,6 +40,18 @@ function profitClass(value) {
   return value > 0 ? 'pos' : 'neg';
 }
 
+function maxReportMetric(rows, key) {
+  let best = null;
+  for (const row of rows) {
+    const raw = row[key];
+    if (raw === null || raw === undefined || raw === '') continue;
+    const value = Number(raw);
+    if (!Number.isFinite(value)) continue;
+    if (best === null || value > best) best = value;
+  }
+  return best;
+}
+
 function getPageNumbers(totalPages, currentPage) {
   const windowSize = 5;
   const start = Math.max(
@@ -461,6 +473,19 @@ export default function ReportDashboard() {
     [tableRows]
   );
 
+  const tablePeaks = useMemo(
+    () => ({
+      total_lot: maxReportMetric(tableRows, 'total_lot'),
+      margin_used: maxReportMetric(tableRows, 'margin_used'),
+      max_loss: maxReportMetric(tableRows, 'max_loss'),
+      max_adverse_points: maxReportMetric(tableRows, 'max_adverse_points'),
+      profit: maxReportMetric(tableRows, 'profit'),
+      real_profit: maxReportMetric(tableRows, 'real_profit'),
+      closed_count: maxReportMetric(tableRows, 'closed_count'),
+    }),
+    [tableRows]
+  );
+
   const chartData = useMemo(
     () =>
       [...tableRows].reverse().map((report, index) => ({
@@ -586,6 +611,96 @@ export default function ReportDashboard() {
             <span className="small muted">{latestCurrency}</span>
           </div>
           <div className="card-sub">Setelah penutupan semua posisi</div>
+        </article>
+        <article className="card">
+          <div className="card-label">Lot Terbesar</div>
+          <div className="card-value">
+            {formatNumber(tablePeaks.total_lot, 2)}
+          </div>
+          <div className="card-sub">Lot tertinggi dalam satu laporan</div>
+        </article>
+        <article className="card">
+          <div className="card-label">Margin Terbesar</div>
+          <div className="card-value">
+            {tablePeaks.margin_used === null ? (
+              '-'
+            ) : (
+              <>
+                {formatNumber(tablePeaks.margin_used, 2)}{' '}
+                <span className="small muted">{latestCurrency}</span>
+              </>
+            )}
+          </div>
+          <div className="card-sub">Margin tertinggi di tabel</div>
+        </article>
+        <article className="card">
+          <div className="card-label">Kerugian Terbesar</div>
+          <div
+            className={`card-value ${
+              tablePeaks.max_loss > 0 ? 'red' : ''
+            }`}
+          >
+            {tablePeaks.max_loss === null ? (
+              '-'
+            ) : (
+              <>
+                {tablePeaks.max_loss > 0
+                  ? `-${formatInteger(tablePeaks.max_loss)}`
+                  : formatInteger(tablePeaks.max_loss)}{' '}
+                <span className="small muted">{latestCurrency}</span>
+              </>
+            )}
+          </div>
+          <div className="card-sub">Kerugian grup terbesar di tabel</div>
+        </article>
+        <article className="card">
+          <div className="card-label">Poin Terbesar</div>
+          <div className="card-value">
+            {tablePeaks.max_adverse_points === null ? (
+              '-'
+            ) : (
+              <>
+                {formatNumber(tablePeaks.max_adverse_points, 0)}{' '}
+                <span className="small muted">poin</span>
+              </>
+            )}
+          </div>
+          <div className="card-sub">Jarak lawan terbesar di tabel</div>
+        </article>
+        <article className="card">
+          <div className="card-label">Keuntungan Terbesar</div>
+          <div
+            className={`card-value ${
+              tablePeaks.profit === null
+                ? ''
+                : tablePeaks.profit > 0
+                  ? 'green'
+                  : tablePeaks.profit < 0
+                    ? 'red'
+                    : ''
+            }`}
+          >
+            {tablePeaks.profit === null ? (
+              '-'
+            ) : (
+              <>
+                {formatSignedInteger(tablePeaks.profit)}{' '}
+                <span className="small muted">{latestCurrency}</span>
+              </>
+            )}
+          </div>
+          <div className="card-sub">
+            {tablePeaks.real_profit !== null && profitMultiplier !== 1
+              ? `Keuntungan Real: ${formatSignedInteger(tablePeaks.real_profit)} ${latestCurrency}`
+              : 'Keuntungan tertinggi di tabel'}
+          </div>
+        </article>
+        <article className="card">
+          <div className="card-label">Jumlah Transaksi Terbesar</div>
+          <div className="card-value blue">
+            {formatNumber(tablePeaks.closed_count, 0)}
+          </div>
+          <div className="card-sub">Posisi terbanyak dalam satu laporan</div>
         </article>
       </section>
 
