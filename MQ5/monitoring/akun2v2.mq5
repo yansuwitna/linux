@@ -8,9 +8,21 @@
 
 #include <Trade\Trade.mqh>
 
+//--- Enum Mode Mata Uang
+enum ENUM_MATA_UANG_MODE
+{
+   MATA_UANG_OTOMATIS = 0, // Otomatis Sesuai Akun MT5
+   MATA_UANG_USD      = 1, // USD ($)
+   MATA_UANG_IDR      = 2, // IDR (Rp)
+   MATA_UANG_USC      = 3, // USC (Cent)
+   MATA_UANG_EUR      = 4, // EUR
+   MATA_UANG_GBP      = 5, // GBP
+   MATA_UANG_JPY      = 6  // JPY
+};
+
 //--- Input Parameters
 input group "=== 1. Pengaturan Modal & Target ==="
-input double InpModal                = 1000.0; // Modal Awal (USD)
+input double InpModal                = 1000.0; // Modal Awal (Sesuai Mata Uang Akun)
 input double InpPersentaseKeuntungan = 1.0;    // Target Keuntungan per Transaksi (% Modal, 0=Off)
 input bool   InpTungguCandleBaru     = true;   // Tunggu Candle Baru Setelah Close %
 input double InpPengaliKeuntungan    = 1.0;    // Pengali Keuntungan (Tampilan)
@@ -43,9 +55,14 @@ input double InpWPRUpper             = -20.0;  // Williams' %R Garis Atas
 input double InpWPRLower             = -80.0;  // Williams' %R Garis Bawah
 
 input group "=== 6. Pengaturan Lainnya ==="
-input ulong  InpMagicNumber          = 123456; // Magic Number
-input ulong  InpSlippage             = 30;     // Slippage (Points)
-input bool   InpShowDecimals         = true;   // Tampilkan 2 Digit Desimal
+input ulong               InpMagicNumber  = 123456;             // Magic Number
+input ulong               InpSlippage     = 30;                 // Slippage (Points)
+input ENUM_MATA_UANG_MODE InpMataUang     = MATA_UANG_OTOMATIS; // Mata Uang (Otomatis = Sesuai Akun MT5)
+input bool                InpShowDecimals = true;               // Tampilkan Digit Desimal Mata Uang
+
+input group "=== 7. Website Laporan Close All ==="
+input string InpWebsiteUrl           = "http://grafik.siakd.id/api/reports"; // URL API website (laporan close all)
+input string InpWebsiteKey           = "1234567890"; // API Key website (opsional, header X-API-Key)
 
 //--- Global Variables
 CTrade   trade;
@@ -57,6 +74,47 @@ bool     g_closingAll          = false;
 datetime g_lastPctCloseBarTime = 0;
 datetime g_sellWaitStart       = 0;
 datetime g_buyWaitStart        = 0;
+bool     g_groupActive         = false;
+double   g_maxLoss             = 0.0;
+double   g_maxMarginUsed       = 0.0;
+long     g_firstType           = -1;
+double   g_firstPrice          = 0.0;
+string   g_firstSymbol         = "";
+double   g_maxAdversePoints    = 0.0;
+bool     g_closeBatchActive    = false;
+int      g_closeBatchCount     = 0;
+double   g_closeBatchLot       = 0.0;
+double   g_closeBatchBalanceBefore = 0.0;
+
+//+------------------------------------------------------------------+
+//| Cek apakah indikator dengan prefix nama sudah ada di grafik      |
+//+------------------------------------------------------------------+
+bool HasIndicator(string indPrefix)
+{
+   int wins = (int)ChartGetInteger(0, CHART_WINDOWS_TOTAL);
+   for(int w = 0; w < wins; w++)
+   {
+      int total = ChartIndicatorsTotal(0, w);
+      for(int i = 0; i < total; i++)
+         if(StringFind(ChartIndicatorName(0, w, i), indPrefix) == 0) return true;
+   }
+   return false;
+}
+
+//+------------------------------------------------------------------+
+//| Atur tampilan grafik: latar putih, candle hijau (naik) & merah   |
+//+------------------------------------------------------------------+
+void SetupChartAppearance()
+{
+   ChartSetInteger(0, CHART_MODE, CHART_CANDLES);
+   ChartSetInteger(0, CHART_COLOR_BACKGROUND, clrWhite);
+   ChartSetInteger(0, CHART_COLOR_FOREGROUND, clrBlack);
+   ChartSetInteger(0, CHART_COLOR_GRID, clrLightGray);
+   ChartSetInteger(0, CHART_COLOR_CHART_UP, clrGreen);
+   ChartSetInteger(0, CHART_COLOR_CANDLE_BULL, clrGreen);
+   ChartSetInteger(0, CHART_COLOR_CHART_DOWN, clrRed);
+   ChartSetInteger(0, CHART_COLOR_CANDLE_BEAR, clrRed);
+}
 
 //+------------------------------------------------------------------+
 //| Expert initialization function                                   |
@@ -67,6 +125,8 @@ int OnInit()
    g_lastPctCloseBarTime = 0;
    g_sellWaitStart       = 0;
    g_buyWaitStart        = 0;
+   ResetGroupStats();
+   ResetCloseBatch();
 
    if(InpPersentaseKeuntungan < 0.0)
       Print("Peringatan: InpPersentaseKeuntungan < 0, fitur close persentase dinonaktifkan.");
@@ -115,8 +175,18 @@ int OnInit()
       }
    }
 
+   // Ubah tampilan grafik & tampilkan indikator Bollinger Bands + WPR
+   SetupChartAppearance();
+   if(!HasIndicator("Bands("))
+      ChartIndicatorAdd(0, 0, handleBB);
+   if(!HasIndicator("%R("))
+      ChartIndicatorAdd(0, (int)ChartGetInteger(0, CHART_WINDOWS_TOTAL), handleWPR);
+   ChartRedraw(0);
+
    // Timer 1 detik agar countdown waktu tunggu tetap akurat walau tick jeda
    EventSetTimer(1);
+
+   Print("Mata Uang Aktif: ", GetKodeMataUang(), " (", GetCurrencyDigits(GetKodeMataUang()), " desimal)");
 
    return(INIT_SUCCEEDED);
 }
@@ -201,7 +271,11 @@ void ProcessEA()
    double targetKeuntungan   = GetTargetKeuntunganPersen(totalPositions);
 
    if(totalPositions == 0)
+   {
       g_closingAll = false;
+      ResetCloseBatch();
+   }
+   RefreshGroupStats(totalPositions, keuntunganBerjalan);
 
    // 1. Cek Kondisi Penutupan (Close All)
    if(!g_closingAll && totalPositions > 0 && targetKeuntungan > 0.0 && keuntunganBerjalan >= targetKeuntungan)
@@ -215,8 +289,8 @@ void ProcessEA()
 
    if(g_closingAll)
    {
-      CloseAllPositions();
-      GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
+      ExecuteCloseAndReport(false, POSITION_TYPE_BUY, buyCount, sellCount, buyProfit, sellProfit,
+                            buyLot, sellLot, lastBuyPrice, lastSellPrice);
       totalPositions = buyCount + sellCount;
 
       if(totalPositions == 0)
@@ -237,16 +311,16 @@ void ProcessEA()
    // Ketentuan penutupan per tipe saat profit > 0 & WPR menyentuh batas lawan
    if(sellCount > 0 && sellProfit > 0.0 && wprVal <= InpWPRLower)
    {
-      CloseAllByType(POSITION_TYPE_SELL);
+      ExecuteCloseAndReport(true, POSITION_TYPE_SELL, buyCount, sellCount, buyProfit, sellProfit,
+                            buyLot, sellLot, lastBuyPrice, lastSellPrice);
       g_sellWaitStart = 0;
-      GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
    }
 
    if(buyCount > 0 && buyProfit > 0.0 && wprVal >= InpWPRUpper)
    {
-      CloseAllByType(POSITION_TYPE_BUY);
+      ExecuteCloseAndReport(true, POSITION_TYPE_BUY, buyCount, sellCount, buyProfit, sellProfit,
+                            buyLot, sellLot, lastBuyPrice, lastSellPrice);
       g_buyWaitStart = 0;
-      GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
    }
 
    // 2. Cek Kondisi Entry Awal (hanya jika belum ada posisi dan filter ATR & Spread aman)
@@ -288,6 +362,8 @@ void ProcessEA()
 
    if(tradedMartingale)
       GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
+
+   RefreshGroupStats(buyCount + sellCount, buyProfit + sellProfit);
 
    // 4. Update Informasi pada Grafik
    UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot,
@@ -553,25 +629,254 @@ double GetTargetKeuntunganPersen(int totalPositions)
 }
 
 //+------------------------------------------------------------------+
-//| Menutup posisi EA (semua tipe atau tipe tertentu)                |
+//| Cek posisi milik EA (simbol chart + Magic Number)                |
 //+------------------------------------------------------------------+
-void ClosePositions(bool filterByType, ENUM_POSITION_TYPE posType = POSITION_TYPE_BUY)
+bool IsOwnPosition()
 {
+   return (PositionGetString(POSITION_SYMBOL) == _Symbol &&
+           PositionGetInteger(POSITION_MAGIC) == (long)InpMagicNumber);
+}
+
+//+------------------------------------------------------------------+
+//| Statistik grup transaksi & pengiriman laporan close all website   |
+//+------------------------------------------------------------------+
+double CalcMarginUsed()
+{
+   double margin = 0.0;
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      if(PositionGetTicket(i) == 0 || !IsOwnPosition()) continue;
+      string sym   = PositionGetString(POSITION_SYMBOL);
+      double vol   = PositionGetDouble(POSITION_VOLUME);
+      double price = PositionGetDouble(POSITION_PRICE_OPEN);
+      long   type  = PositionGetInteger(POSITION_TYPE);
+      double one   = 0.0;
+      ENUM_ORDER_TYPE orderType = (type == POSITION_TYPE_BUY) ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      if(OrderCalcMargin(orderType, sym, vol, price, one)) margin += one;
+   }
+   return margin;
+}
+
+bool GetFirstPosition(long &posType, double &openPrice, string &symbol)
+{
+   posType = -1;
+   openPrice = 0.0;
+   symbol = "";
+   datetime openTime = 0;
+   ulong bestTicket = 0;
+
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
       ulong ticket = PositionGetTicket(i);
-      if(ticket == 0) continue;
+      if(ticket == 0 || !IsOwnPosition()) continue;
+      datetime t = (datetime)PositionGetInteger(POSITION_TIME);
+      if(openTime == 0 || t < openTime || (t == openTime && ticket < bestTicket))
+      {
+         openTime   = t;
+         bestTicket = ticket;
+         posType    = PositionGetInteger(POSITION_TYPE);
+         openPrice  = PositionGetDouble(POSITION_PRICE_OPEN);
+         symbol     = PositionGetString(POSITION_SYMBOL);
+      }
+   }
+   return openTime > 0;
+}
 
-      if(PositionGetString(POSITION_SYMBOL) != _Symbol) continue;
-      if(PositionGetInteger(POSITION_MAGIC) != InpMagicNumber) continue;
+void UpdateAdverseDistance()
+{
+   if(g_firstSymbol == "" || g_firstPrice <= 0.0) return;
+   double point = SymbolInfoDouble(g_firstSymbol, SYMBOL_POINT);
+   if(point <= 0.0) return;
+
+   double adverse = 0.0;
+   if(g_firstType == POSITION_TYPE_BUY)
+   {
+      double bid = SymbolInfoDouble(g_firstSymbol, SYMBOL_BID);
+      if(bid > 0.0) adverse = g_firstPrice - bid;
+   }
+   else if(g_firstType == POSITION_TYPE_SELL)
+   {
+      double ask = SymbolInfoDouble(g_firstSymbol, SYMBOL_ASK);
+      if(ask > 0.0) adverse = ask - g_firstPrice;
+   }
+   if(adverse <= 0.0) return;
+
+   double points = adverse / point;
+   if(points > g_maxAdversePoints) g_maxAdversePoints = points;
+}
+
+void ResetGroupStats()
+{
+   g_groupActive      = false;
+   g_maxLoss          = 0.0;
+   g_maxMarginUsed    = 0.0;
+   g_firstType        = -1;
+   g_firstPrice       = 0.0;
+   g_firstSymbol      = "";
+   g_maxAdversePoints = 0.0;
+}
+
+void RefreshGroupStats(int count, double totalPL)
+{
+   if(count <= 0)
+   {
+      ResetGroupStats();
+      return;
+   }
+   if(!g_groupActive)
+   {
+      g_groupActive = true;
+      g_maxLoss     = MathMin(0.0, totalPL);
+      long firstType; double firstPrice; string firstSymbol;
+      if(GetFirstPosition(firstType, firstPrice, firstSymbol))
+      {
+         g_firstType   = firstType;
+         g_firstPrice  = firstPrice;
+         g_firstSymbol = firstSymbol;
+      }
+   }
+   if(totalPL < g_maxLoss) g_maxLoss = totalPL;
+   double marginUsed = CalcMarginUsed();
+   if(marginUsed > g_maxMarginUsed) g_maxMarginUsed = marginUsed;
+   UpdateAdverseDistance();
+}
+
+void BeginCloseBatch()
+{
+   if(!g_closeBatchActive)
+   {
+      g_closeBatchActive        = true;
+      g_closeBatchCount         = 0;
+      g_closeBatchLot           = 0.0;
+      g_closeBatchBalanceBefore = AccountInfoDouble(ACCOUNT_BALANCE);
+   }
+}
+
+void ResetCloseBatch()
+{
+   g_closeBatchActive        = false;
+   g_closeBatchCount         = 0;
+   g_closeBatchLot           = 0.0;
+   g_closeBatchBalanceBefore = 0.0;
+}
+
+string JsonEscape(string s)
+{
+   StringReplace(s, "\\", "\\\\");
+   StringReplace(s, "\"", "\\\"");
+   StringReplace(s, "\r", "");
+   StringReplace(s, "\n", " ");
+   return s;
+}
+
+string BuildInputsJson()
+{
+   string s = "{";
+   s += "\"InpModal\":\""            + DoubleToString(InpModal, 2) + "\",";
+   s += "\"InpProfitMultiplier\":\"" + DoubleToString(InpPengaliKeuntungan, 4) + "\"";
+   s += "}";
+   return s;
+}
+
+void SendCloseAllReport(int closedCount, double totalLot, double closeProfit,
+                        double maxLoss, double marginUsed, double maxAdversePoints)
+{
+   if(InpWebsiteUrl == "") return;
+   if(MQLInfoInteger(MQL_TESTER)) return;
+
+   string body = "{"
+      + "\"account\":" + IntegerToString((long)AccountInfoInteger(ACCOUNT_LOGIN)) + ","
+      + "\"account_name\":\"" + JsonEscape(AccountInfoString(ACCOUNT_NAME)) + "\","
+      + "\"server\":\"" + JsonEscape(AccountInfoString(ACCOUNT_SERVER)) + "\","
+      + "\"currency\":\"" + JsonEscape(GetKodeMataUang()) + "\","
+      + "\"symbol\":\"" + JsonEscape(_Symbol) + "\","
+      + "\"magic\":" + IntegerToString((long)InpMagicNumber) + ","
+      + "\"closed_count\":" + IntegerToString(closedCount) + ","
+      + "\"total_lot\":" + DoubleToString(totalLot, 2) + ","
+      + "\"close_profit\":" + DoubleToString(closeProfit, 2) + ","
+      + "\"max_loss\":" + DoubleToString(maxLoss, 2) + ","
+      + "\"margin_used\":" + DoubleToString(marginUsed, 2) + ","
+      + "\"max_adverse_points\":" + DoubleToString(maxAdversePoints, 2) + ","
+      + "\"balance\":" + DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE), 2) + ","
+      + "\"equity\":" + DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY), 2) + ","
+      + "\"inputs\":" + BuildInputsJson() + ","
+      + "\"closed_at\":\"" + TimeToString(TimeLocal(), TIME_DATE | TIME_SECONDS) + "\""
+      + "}";
+
+   string headers = "Content-Type: application/json\r\n";
+   if(InpWebsiteKey != "") headers += "X-API-Key: " + InpWebsiteKey + "\r\n";
+
+   char data[], result[];
+   string resultHeaders;
+   int len = StringToCharArray(body, data, 0, WHOLE_ARRAY, CP_UTF8);
+   if(len > 0) ArrayResize(data, len - 1);
+
+   ResetLastError();
+   int code = WebRequest("POST", InpWebsiteUrl, headers, 5000, data, result, resultHeaders);
+   if(code == -1)
+      Print("Website: gagal kirim laporan (err=", GetLastError(),
+            "). Tambahkan URL ke Tools > Options > Expert Advisors > Allow WebRequest.");
+   else if(code >= 200 && code < 300)
+      Print("Website: laporan close all terkirim (", closedCount,
+            " trx, total lot ", DoubleToString(totalLot, 2), ").");
+   else
+      Print("Website: server membalas HTTP ", code, " ", CharArrayToString(result, 0, WHOLE_ARRAY, CP_UTF8));
+}
+
+//+------------------------------------------------------------------+
+//| Menutup posisi EA (semua tipe atau tipe tertentu)                |
+//+------------------------------------------------------------------+
+void ClosePositions(bool filterByType, ENUM_POSITION_TYPE posType, int &closedCount, double &closedLot)
+{
+   closedCount = 0;
+   closedLot   = 0.0;
+
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = PositionGetTicket(i);
+      if(ticket == 0 || !IsOwnPosition()) continue;
       if(filterByType && PositionGetInteger(POSITION_TYPE) != posType) continue;
 
+      double vol = PositionGetDouble(POSITION_VOLUME);
       if(!trade.PositionClose(ticket))
       {
          Print("Gagal menutup posisi #", ticket,
                " | Retcode: ", trade.ResultRetcode(),
                " | Deskripsi: ", trade.ResultRetcodeDescription());
+         continue;
       }
+
+      closedCount++;
+      closedLot += vol;
+   }
+}
+
+void ExecuteCloseAndReport(bool filterByType, ENUM_POSITION_TYPE posType,
+                           int &buyCount, int &sellCount,
+                           double &buyProfit, double &sellProfit,
+                           double &buyLot, double &sellLot,
+                           double &lastBuyPrice, double &lastSellPrice)
+{
+   RefreshGroupStats(buyCount + sellCount, buyProfit + sellProfit);
+   BeginCloseBatch();
+
+   int    closedNow = 0;
+   double lotNow    = 0.0;
+   ClosePositions(filterByType, posType, closedNow, lotNow);
+   g_closeBatchCount += closedNow;
+   g_closeBatchLot   += lotNow;
+
+   GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
+   if(buyCount + sellCount == 0)
+   {
+      if(g_closeBatchCount > 0)
+      {
+         double closeProfit = AccountInfoDouble(ACCOUNT_BALANCE) - g_closeBatchBalanceBefore;
+         SendCloseAllReport(g_closeBatchCount, g_closeBatchLot, closeProfit,
+                            MathAbs(g_maxLoss), g_maxMarginUsed, g_maxAdversePoints);
+      }
+      ResetCloseBatch();
+      ResetGroupStats();
    }
 }
 
@@ -580,7 +885,9 @@ void ClosePositions(bool filterByType, ENUM_POSITION_TYPE posType = POSITION_TYP
 //+------------------------------------------------------------------+
 void CloseAllByType(ENUM_POSITION_TYPE posType)
 {
-   ClosePositions(true, posType);
+   int closedCount = 0;
+   double closedLot = 0.0;
+   ClosePositions(true, posType, closedCount, closedLot);
 }
 
 //+------------------------------------------------------------------+
@@ -588,7 +895,9 @@ void CloseAllByType(ENUM_POSITION_TYPE posType)
 //+------------------------------------------------------------------+
 void CloseAllPositions()
 {
-   ClosePositions(false);
+   int closedCount = 0;
+   double closedLot = 0.0;
+   ClosePositions(false, POSITION_TYPE_BUY, closedCount, closedLot);
 }
 
 //+------------------------------------------------------------------+
@@ -639,15 +948,87 @@ void SetLabel(string name, string text, int x, int y, color clr = clrWhite, int 
 }
 
 //+------------------------------------------------------------------+
-//| Helper format angka dengan pemisah ribuan titik (.)              |
+//| Mendeteksi kode mata uang akun secara otomatis / sesuai input    |
+//+------------------------------------------------------------------+
+string GetKodeMataUang()
+{
+   switch(InpMataUang)
+   {
+      case MATA_UANG_USD: return("USD");
+      case MATA_UANG_IDR: return("IDR");
+      case MATA_UANG_USC: return("USC");
+      case MATA_UANG_EUR: return("EUR");
+      case MATA_UANG_GBP: return("GBP");
+      case MATA_UANG_JPY: return("JPY");
+      default: break;
+   }
+
+   string accCur = AccountInfoString(ACCOUNT_CURRENCY);
+   StringTrimLeft(accCur);
+   StringTrimRight(accCur);
+   StringToUpper(accCur);
+
+   if(accCur == "")
+      return("USD");
+
+   return(accCur);
+}
+
+//+------------------------------------------------------------------+
+//| Menentukan simbol/awalan tampilan untuk mata uang                |
+//+------------------------------------------------------------------+
+string GetSimbolMataUang(string cur)
+{
+   if(cur == "USD") return("$ ");
+   if(cur == "IDR") return("Rp ");
+   return(cur + " ");
+}
+
+//+------------------------------------------------------------------+
+//| Menentukan jumlah digit desimal mata uang                        |
+//+------------------------------------------------------------------+
+int GetCurrencyDigits(string cur)
+{
+   if(!InpShowDecimals)
+      return(0);
+
+   if(cur == "JPY")
+      return(0);
+
+   int accDigits = -1;
+   if(InpMataUang == MATA_UANG_OTOMATIS)
+   {
+      string accCur = AccountInfoString(ACCOUNT_CURRENCY);
+      StringTrimLeft(accCur);
+      StringTrimRight(accCur);
+      if(accCur != "")
+         accDigits = (int)AccountInfoInteger(ACCOUNT_CURRENCY_DIGITS);
+   }
+
+   // Sebagian broker mengembalikan ACCOUNT_CURRENCY_DIGITS = 0 untuk USD; pastikan tetap 2 desimal
+   if(cur == "USD" || cur == "USC" || cur == "EUR" || cur == "GBP" ||
+      cur == "AUD" || cur == "CAD" || cur == "CHF" || cur == "SGD" || cur == "NZD")
+   {
+      return(accDigits >= 2 ? MathMin(accDigits, 4) : 2);
+   }
+
+   if(accDigits >= 0)
+      return(MathMin(accDigits, 4));
+
+   return(2);
+}
+
+//+------------------------------------------------------------------+
+//| Helper format angka sesuai mata uang akun MT5                    |
 //+------------------------------------------------------------------+
 string FormatAngka(double value)
 {
-   int digits = InpShowDecimals ? 2 : 0;
-   bool isNeg = (value < 0);
-   double absVal = MathAbs(value);
+   string cur     = GetKodeMataUang();
+   int    digits  = GetCurrencyDigits(cur);
+   bool   isNeg   = (value < 0.0);
+   double absVal  = MathAbs(value);
 
-   string raw = DoubleToString(absVal, digits);
+   string raw     = DoubleToString(absVal, digits);
    string intPart = raw;
    string decPart = "";
 
@@ -658,22 +1039,27 @@ string FormatAngka(double value)
       decPart = StringSubstr(raw, dotPos + 1);
    }
 
+   bool   useDotThousand = (cur == "IDR" || cur == "EUR");
+   string sepThousand    = useDotThousand ? "." : ",";
+   string sepDecimal     = useDotThousand ? "," : ".";
+   string curPrefix      = GetSimbolMataUang(cur);
+
    string formattedInt = "";
-   int len = StringLen(intPart);
+   int len   = StringLen(intPart);
    int count = 0;
    for(int i = len - 1; i >= 0; i--)
    {
       if(count > 0 && count % 3 == 0)
-         formattedInt = "." + formattedInt;
+         formattedInt = sepThousand + formattedInt;
       formattedInt = StringSubstr(intPart, i, 1) + formattedInt;
       count++;
    }
 
-   string result = (isNeg ? "-" : "") + formattedInt;
-   if(InpShowDecimals && decPart != "")
-      result += "," + decPart;
+   string result = (isNeg ? "-" : "") + curPrefix + formattedInt;
+   if(digits > 0 && decPart != "")
+      result += sepDecimal + decPart;
 
-   return result;
+   return(result);
 }
 
 //+------------------------------------------------------------------+
@@ -748,10 +1134,40 @@ void UpdateChartInfo(int buyCount, int sellCount,
                                       (spreadBlocked ? "BLOKIR" : "Aman"));
 
    string waitText = FormatWaitStatus(TimeCurrent());
+   string curCode  = GetKodeMataUang();
+   string curMode  = (InpMataUang == MATA_UANG_OTOMATIS) ? " (Otomatis)" : " (Manual)";
 
-   // Background panel
+   string txtTitle = "INFORMASI ROBOT EA v2";
+   string txtL0    = "Mata Uang Akun   : " + curCode + curMode;
+   string txtL1    = "Modal            : " + FormatAngka(InpModal);
+   string txtL2    = "Keuntungan Total : " + FormatAngka(keuntunganTotal);
+   string txtL3    = "Keuntungan Real  : " + FormatAngka(keuntunganReal);
+   string txtL4    = StringFormat("Jenis Transaksi  : %s", jenisTransaksi);
+   string txtL5    = StringFormat("Jml Transaksi    : %d (B:%d%s | S:%d%s)", jmlTransaksi, buyCount, maxLayerText, sellCount, maxLayerText);
+   string txtL6    = StringFormat("Lot Digunakan    : %.2f", totalLot);
+   string txtL7    = "Keuntungan Grup  : " + FormatAngka(keuntunganGrup) + " (B:" + FormatAngka(buyProfit) + " | S:" + FormatAngka(sellProfit) + ")";
+   string txtL8    = "Target Profit %  : " + targetText;
+   string txtL9    = "Filter ATR       : " + atrText;
+   string txtL10   = "Filter Spread    : " + spreadText;
+   string txtL11   = "Tunggu Order #2+ : " + waitText;
+
+   int maxChars = StringLen(txtTitle);
+   maxChars = MathMax(maxChars, StringLen(txtL0));
+   maxChars = MathMax(maxChars, StringLen(txtL1));
+   maxChars = MathMax(maxChars, StringLen(txtL2));
+   maxChars = MathMax(maxChars, StringLen(txtL3));
+   maxChars = MathMax(maxChars, StringLen(txtL4));
+   maxChars = MathMax(maxChars, StringLen(txtL5));
+   maxChars = MathMax(maxChars, StringLen(txtL6));
+   maxChars = MathMax(maxChars, StringLen(txtL7));
+   maxChars = MathMax(maxChars, StringLen(txtL8));
+   maxChars = MathMax(maxChars, StringLen(txtL9));
+   maxChars = MathMax(maxChars, StringLen(txtL10));
+   maxChars = MathMax(maxChars, StringLen(txtL11));
+
+   // Background panel (lebar dinamis agar mata uang bernilai panjang seperti IDR/USC muat)
    string bgName = prefix + "BG";
-   int panelX = 10, panelY = 20, panelW = 415, panelH = 248;
+   int panelX = 10, panelY = 20, panelW = MathMax(420, maxChars * 7 + 30), panelH = 266;
    if(ObjectFind(0, bgName) < 0)
    {
       ObjectCreate(0, bgName, OBJ_RECTANGLE_LABEL, 0, 0, 0);
@@ -782,18 +1198,19 @@ void UpdateChartInfo(int buyCount, int sellCount,
    int startY = panelY + 10;
    int stepY  = 18;
 
-   SetLabel("Title", "INFORMASI ROBOT EA v2", textX, startY, clrGold, 10);
-   SetLabel("L1",  "Modal            : " + FormatAngka(InpModal), textX, startY + stepY * 1);
-   SetLabel("L2",  "Keuntungan Total : " + FormatAngka(keuntunganTotal), textX, startY + stepY * 2, totalClr);
-   SetLabel("L3",  "Keuntungan Real  : " + FormatAngka(keuntunganReal), textX, startY + stepY * 3, realClr);
-   SetLabel("L4",  StringFormat("Jenis Transaksi  : %s", jenisTransaksi), textX, startY + stepY * 4);
-   SetLabel("L5",  StringFormat("Jml Transaksi    : %d (B:%d%s | S:%d%s)", jmlTransaksi, buyCount, maxLayerText, sellCount, maxLayerText), textX, startY + stepY * 5);
-   SetLabel("L6",  StringFormat("Lot Digunakan    : %.2f", totalLot), textX, startY + stepY * 6);
-   SetLabel("L7",  "Keuntungan Grup  : " + FormatAngka(keuntunganGrup) + " (B:" + FormatAngka(buyProfit) + " | S:" + FormatAngka(sellProfit) + ")", textX, startY + stepY * 7, grupClr);
-   SetLabel("L8",  "Target Profit %  : " + targetText, textX, startY + stepY * 8, targetClr);
-   SetLabel("L9",  "Filter ATR       : " + atrText, textX, startY + stepY * 9, atrClr);
-   SetLabel("L10", "Filter Spread    : " + spreadText, textX, startY + stepY * 10, spreadClr);
-   SetLabel("L11", "Tunggu Order #2+ : " + waitText, textX, startY + stepY * 11, waitClr);
+   SetLabel("Title", txtTitle, textX, startY, clrGold, 10);
+   SetLabel("L0",  txtL0,  textX, startY + stepY * 1, clrAqua);
+   SetLabel("L1",  txtL1,  textX, startY + stepY * 2);
+   SetLabel("L2",  txtL2,  textX, startY + stepY * 3, totalClr);
+   SetLabel("L3",  txtL3,  textX, startY + stepY * 4, realClr);
+   SetLabel("L4",  txtL4,  textX, startY + stepY * 5);
+   SetLabel("L5",  txtL5,  textX, startY + stepY * 6);
+   SetLabel("L6",  txtL6,  textX, startY + stepY * 7);
+   SetLabel("L7",  txtL7,  textX, startY + stepY * 8, grupClr);
+   SetLabel("L8",  txtL8,  textX, startY + stepY * 9, targetClr);
+   SetLabel("L9",  txtL9,  textX, startY + stepY * 10, atrClr);
+   SetLabel("L10", txtL10, textX, startY + stepY * 11, spreadClr);
+   SetLabel("L11", txtL11, textX, startY + stepY * 12, waitClr);
 
    ChartRedraw(0);
 }

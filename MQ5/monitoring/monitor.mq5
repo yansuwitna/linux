@@ -944,46 +944,12 @@ string JsonEscape(string s)
    return s;
 }
 
-// Susun semua input EA sebagai JSON (API key disamarkan)
+// Susun input EA yang diperlukan website sebagai JSON
 string BuildInputsJson()
 {
    string s = "{";
-   s += "\"InpAllSymbols\":\""       + (InpAllSymbols ? "true" : "false") + "\",";
-   s += "\"InpFilterMagic\":\""      + (InpFilterMagic ? "true" : "false") + "\",";
    s += "\"InpModal\":\""            + DoubleToString(InpModal, 2) + "\",";
-   s += "\"InpProfitMultiplier\":\"" + DoubleToString(InpProfitMultiplier, 4) + "\",";
-   s += "\"InpProfitTarget\":\""     + DoubleToString(InpProfitTarget, 2) + "\",";
-   s += "\"InpSoundFile\":\""        + JsonEscape(InpSoundFile) + "\",";
-   s += "\"InpSoundInterval\":\""    + IntegerToString(InpSoundInterval) + "\",";
-   s += "\"InpBlinkColor\":\""       + ColorToString(InpBlinkColor, true) + "\",";
-   s += "\"InpShowPanel\":\""        + (InpShowPanel ? "true" : "false") + "\",";
-   s += "\"InpShowComma\":\""        + (InpShowComma ? "true" : "false") + "\",";
-   s += "\"InpShowDecimals\":\""     + (InpShowDecimals ? "true" : "false") + "\",";
-   s += "\"InpX\":\""                + IntegerToString(InpX) + "\",";
-   s += "\"InpY\":\""                + IntegerToString(InpY) + "\",";
-   s += "\"InpLot\":\""              + DoubleToString(InpLot, 2) + "\",";
-   s += "\"InpMartingale\":\""       + DoubleToString(InpMartingale, 2) + "\",";
-   s += "\"InpMartingaleSame\":\""   + IntegerToString(InpMartingaleSame) + "\",";
-   s += "\"InpMaxMartingale\":\""    + IntegerToString(InpMaxMartingale) + "\",";
-   s += "\"InpMagic\":\""            + IntegerToString((long)InpMagic) + "\",";
-   s += "\"InpFlashTaskbar\":\""     + (InpFlashTaskbar ? "true" : "false") + "\",";
-   s += "\"InpAutoCloseProfit\":\""  + DoubleToString(InpAutoCloseProfit, 2) + "\",";
-   s += "\"InpAutoCloseLoss\":\""    + DoubleToString(InpAutoCloseLoss, 2) + "\",";
-   s += "\"InpEarlyClose\":\""       + (InpEarlyClose ? "true" : "false") + "\",";
-   s += "\"InpEarlyTrades\":\""      + IntegerToString(InpEarlyTrades) + "\",";
-   s += "\"InpEarlyProfit\":\""      + DoubleToString(InpEarlyProfit, 2) + "\",";
-   s += "\"InpAutoCloseOn\":\""      + (InpAutoCloseOn ? "true" : "false") + "\",";
-   s += "\"InpAutoTradeOn\":\""      + (InpAutoTradeOn ? "true" : "false") + "\",";
-   s += "\"InpBBPeriod\":\""         + IntegerToString(InpBBPeriod) + "\",";
-   s += "\"InpBBDev\":\""            + DoubleToString(InpBBDev, 2) + "\",";
-   s += "\"InpWPRPeriod\":\""        + IntegerToString(InpWPRPeriod) + "\",";
-   s += "\"InpWPROverbought\":\""    + DoubleToString(InpWPROverbought, 2) + "\",";
-   s += "\"InpWPROversold\":\""      + DoubleToString(InpWPROversold, 2) + "\",";
-   s += "\"InpAutoDistance\":\""     + DoubleToString(InpAutoDistance, 2) + "\",";
-   s += "\"InpGridMultiplier\":\""   + DoubleToString(InpGridMultiplier, 2) + "\",";
-   s += "\"InpAutoStrongOnly\":\""   + (InpAutoStrongOnly ? "true" : "false") + "\",";
-   s += "\"InpWebsiteUrl\":\""       + JsonEscape(InpWebsiteUrl) + "\",";
-   s += "\"InpWebsiteKey\":\""       + (InpWebsiteKey == "" ? "" : "********") + "\"";
+   s += "\"InpProfitMultiplier\":\"" + DoubleToString(InpProfitMultiplier, 4) + "\"";
    s += "}";
    return s;
 }

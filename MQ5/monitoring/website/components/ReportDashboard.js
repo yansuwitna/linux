@@ -52,53 +52,6 @@ function getPageNumbers(totalPages, currentPage) {
   return pages;
 }
 
-const EA_INPUTS = [
-  { key: 'InpAllSymbols', label: 'Hitung semua simbol (false = simbol chart saja)' },
-  { key: 'InpFilterMagic', label: 'Filter berdasarkan Magic Number' },
-  { key: 'InpModal', label: 'Modal awal akun' },
-  { key: 'InpProfitMultiplier', label: 'Pengali keuntungan' },
-  { key: 'InpProfitTarget', label: 'Notifikasi jika total profit melebihi nilai ini' },
-  { key: 'InpSoundFile', label: 'File suara notifikasi' },
-  { key: 'InpSoundInterval', label: 'Interval bunyi (detik)' },
-  { key: 'InpBlinkColor', label: 'Warna kedip' },
-  { key: 'InpShowPanel', label: 'Tampilkan panel info grafik' },
-  { key: 'InpShowComma', label: 'Tampilkan koma pemisah ribuan' },
-  { key: 'InpX', label: 'Posisi X panel' },
-  { key: 'InpY', label: 'Posisi Y panel' },
-  { key: 'InpLot', label: 'Lot awal (tombol 1)' },
-  { key: 'InpMartingale', label: 'Pengali martingale per tombol' },
-  { key: 'InpMartingaleSame', label: 'Jumlah transaksi dengan lot sama per level' },
-  { key: 'InpMaxMartingale', label: 'Jumlah maksimal level martingale auto trade' },
-  { key: 'InpMagic', label: 'Magic number order' },
-  { key: 'InpFlashTaskbar', label: 'Taskbar MT5 ikut berkedip' },
-  { key: 'InpAutoCloseProfit', label: 'Nilai dasar target auto close' },
-  { key: 'InpAutoCloseLoss', label: 'Batas kerugian auto close (0 = nonaktif)' },
-  { key: 'InpEarlyClose', label: 'Aktifkan Tutup Awal' },
-  { key: 'InpEarlyTrades', label: 'Jumlah transaksi maksimal untuk Tutup Awal' },
-  { key: 'InpEarlyProfit', label: 'Total keuntungan untuk Tutup Awal' },
-  { key: 'InpAutoCloseOn', label: 'Auto close aktif saat EA dimulai' },
-  { key: 'InpAutoTradeOn', label: 'Auto trade aktif saat EA dimulai' },
-  { key: 'InpBBPeriod', label: 'Periode Bollinger Bands' },
-  { key: 'InpBBDev', label: 'Deviasi Bollinger Bands' },
-  { key: 'InpWPRPeriod', label: 'Periode Williams %R' },
-  { key: 'InpWPROverbought', label: 'Level Overbought WPR (SELL)' },
-  { key: 'InpWPROversold', label: 'Level Oversold WPR (BUY)' },
-  { key: 'InpAutoDistance', label: 'Jarak antar transaksi otomatis (poin)' },
-  { key: 'InpGridMultiplier', label: 'Pengali jarak grid antar transaksi' },
-  { key: 'InpAutoStrongOnly', label: 'Auto trade hanya saat sinyal STRONG' },
-  { key: 'InpWebsiteUrl', label: 'URL API website' },
-  { key: 'InpWebsiteKey', label: 'API Key website (disamarkan)' },
-];
-
-function getInputValue(inputs, key) {
-  if (!inputs) return '-';
-  const value = inputs[key];
-  if (value === undefined || value === null || value === '') return '-';
-  if (value === 'true') return 'ON';
-  if (value === 'false') return 'OFF';
-  return String(value);
-}
-
 function toDate(value) {
   if (!value) return null;
   const date = new Date(value);
@@ -971,73 +924,6 @@ export default function ReportDashboard() {
           <code>API_KEY</code> diisi, sertakan header <code>X-API-Key</code>.
           Database SQLite tersimpan di <code>data/reports.db</code>.
         </div>
-      </section>
-
-      <section className="section">
-        <div className="section-head">
-          <h2>Informasi Input</h2>
-          <span>
-            {latestInputs
-              ? `Semua input EA dari laporan terbaru (${formatDateTime(
-                  reports[0]?.received_at
-                )})`
-              : 'Semua input EA akan tampil setelah laporan pertama diterima'}
-          </span>
-        </div>
-
-        <div className="input-meta">
-          <span>
-            Akun: <strong>{reports[0]?.account ?? '-'}</strong>
-          </span>
-          <span>
-            Simbol: <strong>{reports[0]?.symbol ?? '-'}</strong>
-          </span>
-          <span>
-            Server: <strong>{reports[0]?.server ?? '-'}</strong>
-          </span>
-          <span className="muted">InpWebsiteKey disamarkan.</span>
-        </div>
-
-        <div className="table-wrap">
-          <table className="input-table">
-            <thead>
-              <tr>
-                <th>Input</th>
-                <th>Nilai</th>
-                <th>Keterangan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {EA_INPUTS.map(({ key, label }) => {
-                const value = getInputValue(latestInputs, key);
-                const isOn = value === 'ON';
-                const isOff = value === 'OFF';
-                return (
-                  <tr key={key}>
-                    <td>
-                      <code className="input-name">{key}</code>
-                    </td>
-                    <td
-                      className={`input-value ${
-                        isOn ? 'pos' : isOff ? 'muted' : ''
-                      }`}
-                    >
-                      {value}
-                    </td>
-                    <td className="muted input-desc">{label}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-
-        {!latestInputs ? (
-          <div className="api-note">
-            Laporan lama belum menyertakan data input. Nilai akan muncul otomatis
-            setelah EA versi terbaru mengirim laporan berikutnya.
-          </div>
-        ) : null}
       </section>
 
       {resetOpen ? (
