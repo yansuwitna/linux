@@ -50,6 +50,7 @@ input int    InpMaxSpreadPoints      = 100;    // Maksimal Spread Diizinkan (Poi
 input group "=== 5. Pengaturan Indikator (BB & WPR) ==="
 input int    InpBBPeriod             = 20;     // Bollinger Bands Period
 input double InpBBDeviation          = 2.0;    // Bollinger Bands Deviation
+input double InpBBZonaRasio          = 0.75;   // Rasio Batas Zona BB (0.75 = 75% dari Mid)
 input int    InpWPRPeriod            = 14;     // Williams' %R Period
 input double InpWPRUpper             = -20.0;  // Williams' %R Garis Atas
 input double InpWPRLower             = -80.0;  // Williams' %R Garis Bawah
@@ -85,6 +86,7 @@ bool     g_closeBatchActive    = false;
 int      g_closeBatchCount     = 0;
 double   g_closeBatchLot       = 0.0;
 double   g_closeBatchBalanceBefore = 0.0;
+bool     g_infoVisible         = true;
 
 //+------------------------------------------------------------------+
 //| Cek apakah indikator dengan prefix nama sudah ada di grafik      |
@@ -139,6 +141,9 @@ int OnInit()
    if(InpMaxLayer < 0)
       Print("Peringatan: InpMaxLayer < 0, dianggap tanpa batas.");
 
+   if(InpBBZonaRasio < 0.0)
+      Print("Peringatan: InpBBZonaRasio < 0, dianggap 0.0 (batas di garis tengah BB).");
+
    if(InpGunakanATR && InpAtrPeriod < 1)
    {
       Print("Error: InpAtrPeriod harus >= 1 saat Filter ATR diaktifkan.");
@@ -175,12 +180,20 @@ int OnInit()
       }
    }
 
+   // Bersihkan objek panel lama jika ada perubahan tata letak dari versi sebelumnya
+   ObjectsDeleteAll(0, prefix);
+
    // Ubah tampilan grafik & tampilkan indikator Bollinger Bands + WPR
    SetupChartAppearance();
    if(!HasIndicator("Bands("))
       ChartIndicatorAdd(0, 0, handleBB);
    if(!HasIndicator("%R("))
       ChartIndicatorAdd(0, (int)ChartGetInteger(0, CHART_WINDOWS_TOTAL), handleWPR);
+
+   EnsureToggleButton();
+   RefreshChartDisplay();
+   if(!g_infoVisible)
+      SetInfoVisibility(false);
    ChartRedraw(0);
 
    // Timer 1 detik agar countdown waktu tunggu tetap akurat walau tick jeda
@@ -221,30 +234,98 @@ void OnTimer()
 }
 
 //+------------------------------------------------------------------+
-//| Logika utama EA (dipanggil dari OnTick dan OnTimer)              |
+//| Event klik tombol pada grafik                                    |
 //+------------------------------------------------------------------+
-void ProcessEA()
+void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
 {
-   // Ambil data indikator terbaru
+   if(id != CHARTEVENT_OBJECT_CLICK)
+      return;
+
+   if(sparam == prefix + "BtnToggleInfo")
+   {
+      g_infoVisible = !g_infoVisible;
+      ObjectSetInteger(0, sparam, OBJPROP_STATE, false);
+      if(g_infoVisible)
+      {
+         RefreshChartDisplay();
+         SetInfoVisibility(true);
+         EnsureToggleButton();
+      }
+      else
+      {
+         SetInfoVisibility(false);
+         EnsureToggleButton();
+      }
+      ChartRedraw(0);
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Membaca snapshot indikator dan harga pasar terkini               |
+//+------------------------------------------------------------------+
+bool ReadMarketSnapshot(double &upperBB, double &middleBB, double &lowerBB,
+                        double &wprVal, double &bid, double &ask)
+{
    double bbUpper[], bbMiddle[], bbLower[], wpr[];
    ArraySetAsSeries(bbUpper, true);
    ArraySetAsSeries(bbMiddle, true);
    ArraySetAsSeries(bbLower, true);
    ArraySetAsSeries(wpr, true);
 
-   if(CopyBuffer(handleBB, 1, 0, 2, bbUpper) < 2) return;
-   if(CopyBuffer(handleBB, 0, 0, 2, bbMiddle) < 2) return;
-   if(CopyBuffer(handleBB, 2, 0, 2, bbLower) < 2) return;
-   if(CopyBuffer(handleWPR, 0, 0, 2, wpr) < 2) return;
+   if(CopyBuffer(handleBB, 1, 0, 2, bbUpper) < 2) return(false);
+   if(CopyBuffer(handleBB, 0, 0, 2, bbMiddle) < 2) return(false);
+   if(CopyBuffer(handleBB, 2, 0, 2, bbLower) < 2) return(false);
+   if(CopyBuffer(handleWPR, 0, 0, 2, wpr) < 2) return(false);
 
-   double upperBB  = bbUpper[0];
-   double middleBB = bbMiddle[0];
-   double lowerBB  = bbLower[0];
-   double wprVal   = wpr[0];
+   upperBB  = bbUpper[0];
+   middleBB = bbMiddle[0];
+   lowerBB  = bbLower[0];
+   wprVal   = wpr[0];
 
-   double ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
-   double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
-   if(ask <= 0.0 || bid <= 0.0) return;
+   ask = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
+   bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   if(ask <= 0.0 || bid <= 0.0) return(false);
+
+   return(true);
+}
+
+//+------------------------------------------------------------------+
+//| Memperbarui panel informasi grafik tanpa memicu eksekusi trading |
+//+------------------------------------------------------------------+
+void RefreshChartDisplay()
+{
+   double upperBB = 0.0, middleBB = 0.0, lowerBB = 0.0, wprVal = 0.0, bid = 0.0, ask = 0.0;
+   if(!ReadMarketSnapshot(upperBB, middleBB, lowerBB, wprVal, bid, ask))
+      return;
+
+   bool   atrBlocked = false;
+   double atrPoints  = 0.0;
+   string atrReason  = "";
+   CheckAtrFilter(atrBlocked, atrPoints, atrReason);
+
+   bool   spreadBlocked = false;
+   long   currentSpread = 0;
+   CheckSpreadFilter(ask, bid, spreadBlocked, currentSpread);
+
+   int    buyCount = 0, sellCount = 0;
+   double buyProfit = 0.0, sellProfit = 0.0;
+   double buyLot = 0.0, sellLot = 0.0;
+   double lastBuyPrice = 0.0, lastSellPrice = 0.0;
+   GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
+
+   UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot,
+                   atrBlocked, atrPoints, atrReason, spreadBlocked, currentSpread,
+                   upperBB, middleBB, lowerBB, wprVal, bid, ask);
+}
+
+//+------------------------------------------------------------------+
+//| Logika utama EA (dipanggil dari OnTick dan OnTimer)              |
+//+------------------------------------------------------------------+
+void ProcessEA()
+{
+   double upperBB = 0.0, middleBB = 0.0, lowerBB = 0.0, wprVal = 0.0, bid = 0.0, ask = 0.0;
+   if(!ReadMarketSnapshot(upperBB, middleBB, lowerBB, wprVal, bid, ask))
+      return;
 
    // Evaluasi Filter ATR & Filter Spread (Opsi 1: blokir Entry Awal & Martingale, TIDAK blokir Close)
    bool   atrBlocked = false;
@@ -303,7 +384,8 @@ void ProcessEA()
       else
       {
          UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot,
-                         atrBlocked, atrPoints, atrReason, spreadBlocked, currentSpread);
+                         atrBlocked, atrPoints, atrReason, spreadBlocked, currentSpread,
+                         upperBB, middleBB, lowerBB, wprVal, bid, ask);
          return;
       }
    }
@@ -327,8 +409,9 @@ void ProcessEA()
    datetime currentBarTime = iTime(_Symbol, _Period, 0);
    bool canEntryNew = (!InpTungguCandleBaru || g_lastPctCloseBarTime == 0 || currentBarTime != g_lastPctCloseBarTime);
 
-   double sellThreshold = middleBB + 0.75 * (upperBB - middleBB);
-   double buyThreshold  = middleBB - 0.75 * (middleBB - lowerBB);
+   double bbRatio       = GetBBZoneRatio();
+   double sellThreshold = middleBB + bbRatio * (upperBB - middleBB);
+   double buyThreshold  = middleBB - bbRatio * (middleBB - lowerBB);
 
    bool signalSell = (bid > sellThreshold && wprVal > InpWPRUpper);
    bool signalBuy  = (ask < buyThreshold && wprVal < InpWPRLower);
@@ -367,7 +450,8 @@ void ProcessEA()
 
    // 4. Update Informasi pada Grafik
    UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot,
-                   atrBlocked, atrPoints, atrReason, spreadBlocked, currentSpread);
+                   atrBlocked, atrPoints, atrReason, spreadBlocked, currentSpread,
+                   upperBB, middleBB, lowerBB, wprVal, bid, ask);
 }
 
 //+------------------------------------------------------------------+
@@ -727,6 +811,9 @@ void RefreshGroupStats(int count, double totalPL)
    {
       g_groupActive = true;
       g_maxLoss     = MathMin(0.0, totalPL);
+   }
+   if(g_firstPrice <= 0.0 || g_firstSymbol == "")
+   {
       long firstType; double firstPrice; string firstSymbol;
       if(GetFirstPosition(firstType, firstPrice, firstSymbol))
       {
@@ -926,6 +1013,30 @@ double NormalizeLot(double lot)
 }
 
 //+------------------------------------------------------------------+
+//| Helper membuat / memperbarui persegi background                  |
+//+------------------------------------------------------------------+
+void SetRect(string name, int x, int y, int w, int h, color bgColor, color borderColor, int borderWidth = 1)
+{
+   string objName = prefix + name;
+   if(ObjectFind(0, objName) < 0)
+   {
+      ObjectCreate(0, objName, OBJ_RECTANGLE_LABEL, 0, 0, 0);
+      ObjectSetInteger(0, objName, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+      ObjectSetInteger(0, objName, OBJPROP_BORDER_TYPE, BORDER_FLAT);
+      ObjectSetInteger(0, objName, OBJPROP_BACK, false);
+      ObjectSetInteger(0, objName, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, objName, OBJPROP_HIDDEN, true);
+   }
+   ObjectSetInteger(0, objName, OBJPROP_XDISTANCE, x);
+   ObjectSetInteger(0, objName, OBJPROP_YDISTANCE, y);
+   ObjectSetInteger(0, objName, OBJPROP_XSIZE, w);
+   ObjectSetInteger(0, objName, OBJPROP_YSIZE, h);
+   ObjectSetInteger(0, objName, OBJPROP_BGCOLOR, bgColor);
+   ObjectSetInteger(0, objName, OBJPROP_COLOR, borderColor);
+   ObjectSetInteger(0, objName, OBJPROP_WIDTH, borderWidth);
+}
+
+//+------------------------------------------------------------------+
 //| Helper membuat atau memperbarui label teks                       |
 //+------------------------------------------------------------------+
 void SetLabel(string name, string text, int x, int y, color clr = clrWhite, int fontSize = 9, string font = "Consolas")
@@ -945,6 +1056,72 @@ void SetLabel(string name, string text, int x, int y, color clr = clrWhite, int 
    ObjectSetInteger(0, objName, OBJPROP_FONTSIZE, fontSize);
    ObjectSetString(0, objName, OBJPROP_FONT, font);
    ObjectSetString(0, objName, OBJPROP_TEXT, text);
+}
+
+//+------------------------------------------------------------------+
+//| Helper menggambar satu baris tabel (Label | : | Nilai)           |
+//+------------------------------------------------------------------+
+void SetTableRow(string id, string label, string value, int x, int y, int colonOffset, int valueOffset,
+                 color valueColor = clrWhite, color labelColor = C'200,210,224', int fontSize = 9)
+{
+   SetLabel(id + "_K", label, x, y, labelColor, fontSize, "Consolas");
+   SetLabel(id + "_C", ":", x + colonOffset, y, C'120,135,155', fontSize, "Consolas");
+   SetLabel(id + "_V", value, x + valueOffset, y, valueColor, fontSize, "Consolas");
+}
+
+//+------------------------------------------------------------------+
+//| Helper membuat / memperbarui tombol tampil-sembunyi panel info   |
+//+------------------------------------------------------------------+
+void EnsureToggleButton()
+{
+   string btnName = prefix + "BtnToggleInfo";
+   if(ObjectFind(0, btnName) < 0)
+   {
+      ObjectCreate(0, btnName, OBJ_BUTTON, 0, 0, 0);
+      ObjectSetInteger(0, btnName, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+      ObjectSetInteger(0, btnName, OBJPROP_SELECTABLE, false);
+      ObjectSetInteger(0, btnName, OBJPROP_HIDDEN, true);
+      ObjectSetInteger(0, btnName, OBJPROP_BACK, false);
+   }
+   ObjectSetInteger(0, btnName, OBJPROP_XDISTANCE, 16);
+   ObjectSetInteger(0, btnName, OBJPROP_YDISTANCE, 23);
+   ObjectSetInteger(0, btnName, OBJPROP_XSIZE, 114);
+   ObjectSetInteger(0, btnName, OBJPROP_YSIZE, 20);
+   ObjectSetInteger(0, btnName, OBJPROP_FONTSIZE, 8);
+   ObjectSetString(0, btnName, OBJPROP_FONT, "Consolas");
+   ObjectSetInteger(0, btnName, OBJPROP_COLOR, clrWhite);
+   ObjectSetInteger(0, btnName, OBJPROP_BORDER_COLOR, C'56,139,253');
+   ObjectSetInteger(0, btnName, OBJPROP_BGCOLOR, g_infoVisible ? C'48,62,84' : C'38,95,180');
+   ObjectSetString(0, btnName, OBJPROP_TEXT, g_infoVisible ? "Sembunyikan" : "Tampilkan Info");
+   ObjectSetInteger(0, btnName, OBJPROP_TIMEFRAMES, OBJ_ALL_PERIODS);
+   ObjectSetInteger(0, btnName, OBJPROP_STATE, false);
+}
+
+//+------------------------------------------------------------------+
+//| Mengatur visibilitas seluruh objek panel (kecuali tombol toggle) |
+//+------------------------------------------------------------------+
+void SetInfoVisibility(bool visible)
+{
+   string btnName = prefix + "BtnToggleInfo";
+   long   tf      = visible ? OBJ_ALL_PERIODS : OBJ_NO_PERIODS;
+   int    total   = ObjectsTotal(0, 0, -1);
+   for(int i = 0; i < total; i++)
+   {
+      string name = ObjectName(0, i, 0, -1);
+      if(StringFind(name, prefix) != 0) continue;
+      if(name == btnName) continue;
+      ObjectSetInteger(0, name, OBJPROP_TIMEFRAMES, tf);
+   }
+}
+
+//+------------------------------------------------------------------+
+//| Helper menggambar garis pemisah antar kelompok informasi         |
+//+------------------------------------------------------------------+
+void DrawGroupDivider(string id, int x, int &y, int w, color clr)
+{
+   y += 2;
+   SetRect(id, x, y, w, 1, clr, clr, 0);
+   y += 5;
 }
 
 //+------------------------------------------------------------------+
@@ -1019,6 +1196,24 @@ int GetCurrencyDigits(string cur)
 }
 
 //+------------------------------------------------------------------+
+//| Helper sisip pemisah ribuan pada bagian bilangan bulat           |
+//+------------------------------------------------------------------+
+string FormatThousandInt(string intPart, string sepThousand)
+{
+   string formattedInt = "";
+   int len   = StringLen(intPart);
+   int count = 0;
+   for(int i = len - 1; i >= 0; i--)
+   {
+      if(count > 0 && count % 3 == 0)
+         formattedInt = sepThousand + formattedInt;
+      formattedInt = StringSubstr(intPart, i, 1) + formattedInt;
+      count++;
+   }
+   return(formattedInt);
+}
+
+//+------------------------------------------------------------------+
 //| Helper format angka sesuai mata uang akun MT5                    |
 //+------------------------------------------------------------------+
 string FormatAngka(double value)
@@ -1044,22 +1239,76 @@ string FormatAngka(double value)
    string sepDecimal     = useDotThousand ? "," : ".";
    string curPrefix      = GetSimbolMataUang(cur);
 
-   string formattedInt = "";
-   int len   = StringLen(intPart);
-   int count = 0;
-   for(int i = len - 1; i >= 0; i--)
-   {
-      if(count > 0 && count % 3 == 0)
-         formattedInt = sepThousand + formattedInt;
-      formattedInt = StringSubstr(intPart, i, 1) + formattedInt;
-      count++;
-   }
+   string formattedInt = FormatThousandInt(intPart, sepThousand);
 
    string result = (isNeg ? "-" : "") + curPrefix + formattedInt;
    if(digits > 0 && decPart != "")
       result += sepDecimal + decPart;
 
    return(result);
+}
+
+//+------------------------------------------------------------------+
+//| Helper format nilai poin dengan pemisah ribuan                   |
+//+------------------------------------------------------------------+
+string FormatPoin(double value, bool showPlusSign = false)
+{
+   long rounded = (long)MathRound(value);
+   string sign = "";
+   if(rounded < 0)
+   {
+      sign = "-";
+      rounded = -rounded;
+   }
+   else if(showPlusSign && rounded > 0)
+   {
+      sign = "+";
+   }
+
+   string cur = GetKodeMataUang();
+   string sepThousand = (cur == "IDR" || cur == "EUR") ? "." : ",";
+   return(sign + FormatThousandInt(IntegerToString(rounded), sepThousand));
+}
+
+//+------------------------------------------------------------------+
+//| Menghitung jarak poin dari transaksi pertama ke garis pasar      |
+//+------------------------------------------------------------------+
+void FormatFirstDistanceInfo(int jmlTransaksi, string &textOut, color &clrOut)
+{
+   textOut = "-";
+   clrOut  = clrSilver;
+
+   if(jmlTransaksi <= 0)
+      return;
+
+   long   firstType   = -1;
+   double firstPrice  = 0.0;
+   string firstSymbol = "";
+   if(!GetFirstPosition(firstType, firstPrice, firstSymbol))
+      return;
+
+   double point = SymbolInfoDouble(firstSymbol, SYMBOL_POINT);
+   double marketPrice = (firstType == POSITION_TYPE_BUY)
+                        ? SymbolInfoDouble(firstSymbol, SYMBOL_BID)
+                        : SymbolInfoDouble(firstSymbol, SYMBOL_ASK);
+
+   if(point <= 0.0 || firstPrice <= 0.0 || marketPrice <= 0.0)
+      return;
+
+   double diffPoints = (firstType == POSITION_TYPE_BUY)
+                       ? ((marketPrice - firstPrice) / point)
+                       : ((firstPrice - marketPrice) / point);
+   long roundedPoints = (long)MathRound(diffPoints);
+
+   string dirLabel = (roundedPoints > 0) ? "Profit"
+                   : ((roundedPoints < 0) ? "Lawan" : "Impas");
+   string sideCode = (firstType == POSITION_TYPE_BUY) ? "Bid" : "Ask";
+   string ptsStr   = FormatPoin((double)roundedPoints, true);
+   string maxStr   = FormatPoin(g_maxAdversePoints, false);
+
+   textOut = StringFormat("%s pt (%s %s | Max: %s pt)", ptsStr, sideCode, dirLabel, maxStr);
+   clrOut  = (roundedPoints > 0) ? clrLimeGreen
+           : ((roundedPoints < 0) ? clrTomato : clrWhite);
 }
 
 //+------------------------------------------------------------------+
@@ -1090,14 +1339,135 @@ string FormatWaitStatus(datetime now)
 }
 
 //+------------------------------------------------------------------+
+//| Rasio batas zona Bollinger Bands aman (>= 0.0)                   |
+//+------------------------------------------------------------------+
+double GetBBZoneRatio()
+{
+   return(InpBBZonaRasio < 0.0 ? 0.0 : InpBBZonaRasio);
+}
+
+//+------------------------------------------------------------------+
+//| Format informasi indikator Bollinger Bands, WPR & Sinyal Entry   |
+//+------------------------------------------------------------------+
+void FormatIndicatorInfo(double upperBB, double middleBB, double lowerBB,
+                         double wprVal, double bid, double ask, bool entryAllowed,
+                         string &valBBZone,
+                         string &valBB, color &clrBB,
+                         string &valWPR, color &clrWPR,
+                         string &valSig, color &clrSig)
+{
+   double bbRatio    = GetBBZoneRatio();
+   double zonePct    = bbRatio * 100.0;
+   string zonePctStr = (MathAbs(zonePct - MathRound(zonePct)) < 0.05)
+                       ? DoubleToString(zonePct, 0)
+                       : DoubleToString(zonePct, 1);
+   string ratioStr   = (MathAbs(bbRatio * 100.0 - MathRound(bbRatio * 100.0)) < 0.001)
+                       ? DoubleToString(bbRatio, 2)
+                       : DoubleToString(bbRatio, 3);
+   valBBZone         = StringFormat("%s%% dari Mid (Rasio %s)", zonePctStr, ratioStr);
+
+   double upperSpan     = upperBB - middleBB;
+   double lowerSpan     = middleBB - lowerBB;
+   double sellThreshold = middleBB + bbRatio * upperSpan;
+   double buyThreshold  = middleBB - bbRatio * lowerSpan;
+
+   int    bbRawDir = 0;
+   string bbState  = "Netral (0.0%)";
+   clrBB           = clrSilver;
+   if(ask < buyThreshold)
+   {
+      double pctDown = (lowerSpan > 0.0) ? ((middleBB - ask) / lowerSpan) * 100.0 : 0.0;
+      bbRawDir = 1;
+      bbState  = StringFormat("Zona BUY (%.1f%% > %s%%)", pctDown, zonePctStr);
+      clrBB    = clrLimeGreen;
+   }
+   else if(bid > sellThreshold)
+   {
+      double pctUp = (upperSpan > 0.0) ? ((bid - middleBB) / upperSpan) * 100.0 : 0.0;
+      bbRawDir = -1;
+      bbState  = StringFormat("Zona SELL (%.1f%% > %s%%)", pctUp, zonePctStr);
+      clrBB    = clrTomato;
+   }
+   else if(bid > middleBB)
+   {
+      double pctUp = (upperSpan > 0.0) ? ((bid - middleBB) / upperSpan) * 100.0 : 0.0;
+      bbState = StringFormat("Atas Mid (%.1f%%)", pctUp);
+   }
+   else if(ask < middleBB)
+   {
+      double pctDown = (lowerSpan > 0.0) ? ((middleBB - ask) / lowerSpan) * 100.0 : 0.0;
+      bbState = StringFormat("Bawah Mid (%.1f%%)", pctDown);
+   }
+
+   valBB = bbState;
+
+   int    wprRawDir = 0;
+   string wprState  = "Netral";
+   clrWPR           = clrSilver;
+   if(wprVal < InpWPRLower)
+   {
+      wprRawDir = 1;
+      wprState  = "Oversold (BUY)";
+      clrWPR    = clrLimeGreen;
+   }
+   else if(wprVal > InpWPRUpper)
+   {
+      wprRawDir = -1;
+      wprState  = "Overbought (SELL)";
+      clrWPR    = clrTomato;
+   }
+
+   valWPR = StringFormat("%.2f | %s", wprVal, wprState);
+
+   bool rawSell = (bbRawDir == -1 && wprRawDir == -1);
+   bool rawBuy  = (bbRawDir == 1  && wprRawDir == 1);
+   bool sigSell = InpReverseSignal ? rawBuy  : rawSell;
+   bool sigBuy  = InpReverseSignal ? rawSell : rawBuy;
+
+   valSig = "WAIT / Netral";
+   clrSig = clrSilver;
+   if(sigBuy)
+   {
+      valSig = entryAllowed ? "SINYAL BUY" : "BUY (Blokir Filter)";
+      clrSig = entryAllowed ? clrLimeGreen : clrOrange;
+   }
+   else if(sigSell)
+   {
+      valSig = entryAllowed ? "SINYAL SELL" : "SELL (Blokir Filter)";
+      clrSig = entryAllowed ? clrTomato : clrOrange;
+   }
+   else if((bbRawDir != 0 || wprRawDir != 0) && bbRawDir != -wprRawDir)
+   {
+      int effDir = InpReverseSignal ? -(bbRawDir + wprRawDir) : (bbRawDir + wprRawDir);
+      valSig = (effDir > 0) ? "Konfirmasi BUY..." : "Konfirmasi SELL...";
+      clrSig = clrGold;
+   }
+
+   if(InpReverseSignal && (sigBuy || sigSell))
+      valSig += " [Rev]";
+}
+
+//+------------------------------------------------------------------+
 //| Menampilkan informasi di grafik dengan background                |
 //+------------------------------------------------------------------+
 void UpdateChartInfo(int buyCount, int sellCount,
                      double buyProfit, double sellProfit,
                      double buyLot, double sellLot,
                      bool atrBlocked, double atrPoints, string atrReason,
-                     bool spreadBlocked, long currentSpread)
+                     bool spreadBlocked, long currentSpread,
+                     double upperBB, double middleBB, double lowerBB,
+                     double wprVal, double bid, double ask)
 {
+   if(!g_infoVisible)
+   {
+      if(ObjectFind(0, prefix + "BtnToggleInfo") < 0)
+      {
+         EnsureToggleButton();
+         ChartRedraw(0);
+      }
+      return;
+   }
+
    double balance         = AccountInfoDouble(ACCOUNT_BALANCE);
    double keuntunganTotal = balance - InpModal;
    double keuntunganReal  = keuntunganTotal * InpPengaliKeuntungan;
@@ -1134,83 +1504,138 @@ void UpdateChartInfo(int buyCount, int sellCount,
                                       (spreadBlocked ? "BLOKIR" : "Aman"));
 
    string waitText = FormatWaitStatus(TimeCurrent());
+   string firstDistText = "-";
+   color  firstDistClr  = clrSilver;
+   FormatFirstDistanceInfo(jmlTransaksi, firstDistText, firstDistClr);
+
+   string valBBZone = "-", valBB = "-", valWPR = "-", valSig = "-";
+   color  clrBB = clrSilver, clrWPR = clrSilver, clrSig = clrSilver;
+   FormatIndicatorInfo(upperBB, middleBB, lowerBB, wprVal, bid, ask, (!atrBlocked && !spreadBlocked),
+                       valBBZone, valBB, clrBB, valWPR, clrWPR, valSig, clrSig);
+
    string curCode  = GetKodeMataUang();
    string curMode  = (InpMataUang == MATA_UANG_OTOMATIS) ? " (Otomatis)" : " (Manual)";
 
-   string txtTitle = "INFORMASI ROBOT EA v2";
-   string txtL0    = "Mata Uang Akun   : " + curCode + curMode;
-   string txtL1    = "Modal            : " + FormatAngka(InpModal);
-   string txtL2    = "Keuntungan Total : " + FormatAngka(keuntunganTotal);
-   string txtL3    = "Keuntungan Real  : " + FormatAngka(keuntunganReal);
-   string txtL4    = StringFormat("Jenis Transaksi  : %s", jenisTransaksi);
-   string txtL5    = StringFormat("Jml Transaksi    : %d (B:%d%s | S:%d%s)", jmlTransaksi, buyCount, maxLayerText, sellCount, maxLayerText);
-   string txtL6    = StringFormat("Lot Digunakan    : %.2f", totalLot);
-   string txtL7    = "Keuntungan Grup  : " + FormatAngka(keuntunganGrup) + " (B:" + FormatAngka(buyProfit) + " | S:" + FormatAngka(sellProfit) + ")";
-   string txtL8    = "Target Profit %  : " + targetText;
-   string txtL9    = "Filter ATR       : " + atrText;
-   string txtL10   = "Filter Spread    : " + spreadText;
-   string txtL11   = "Tunggu Order #2+ : " + waitText;
+   string valCur    = curCode + curMode;
+   string valModal  = FormatAngka(InpModal);
+   string valTotal  = FormatAngka(keuntunganTotal);
+   string valReal   = FormatAngka(keuntunganReal);
+   string valJenis  = jenisTransaksi;
+   string valJml    = StringFormat("%d (B:%d%s | S:%d%s)", jmlTransaksi, buyCount, maxLayerText, sellCount, maxLayerText);
+   string valLot    = StringFormat("%.2f", totalLot);
+   string valGrup   = FormatAngka(keuntunganGrup) + " (B:" + FormatAngka(buyProfit) + " | S:" + FormatAngka(sellProfit) + ")";
+   string valTarget = targetText;
+   string valAtr    = atrText;
+   string valSpread = spreadText;
+   string valWait   = waitText;
+   string valFirst  = firstDistText;
 
-   int maxChars = StringLen(txtTitle);
-   maxChars = MathMax(maxChars, StringLen(txtL0));
-   maxChars = MathMax(maxChars, StringLen(txtL1));
-   maxChars = MathMax(maxChars, StringLen(txtL2));
-   maxChars = MathMax(maxChars, StringLen(txtL3));
-   maxChars = MathMax(maxChars, StringLen(txtL4));
-   maxChars = MathMax(maxChars, StringLen(txtL5));
-   maxChars = MathMax(maxChars, StringLen(txtL6));
-   maxChars = MathMax(maxChars, StringLen(txtL7));
-   maxChars = MathMax(maxChars, StringLen(txtL8));
-   maxChars = MathMax(maxChars, StringLen(txtL9));
-   maxChars = MathMax(maxChars, StringLen(txtL10));
-   maxChars = MathMax(maxChars, StringLen(txtL11));
+   string titleText = "INFORMASI ROBOT EA v2  [" + curCode + "]";
 
-   // Background panel (lebar dinamis agar mata uang bernilai panjang seperti IDR/USC muat)
-   string bgName = prefix + "BG";
-   int panelX = 10, panelY = 20, panelW = MathMax(420, maxChars * 7 + 30), panelH = 266;
-   if(ObjectFind(0, bgName) < 0)
-   {
-      ObjectCreate(0, bgName, OBJ_RECTANGLE_LABEL, 0, 0, 0);
-      ObjectSetInteger(0, bgName, OBJPROP_CORNER, CORNER_LEFT_UPPER);
-      ObjectSetInteger(0, bgName, OBJPROP_BORDER_TYPE, BORDER_FLAT);
-      ObjectSetInteger(0, bgName, OBJPROP_BGCOLOR, C'25,28,36');
-      ObjectSetInteger(0, bgName, OBJPROP_COLOR, clrDodgerBlue);
-      ObjectSetInteger(0, bgName, OBJPROP_WIDTH, 1);
-      ObjectSetInteger(0, bgName, OBJPROP_BACK, false);
-      ObjectSetInteger(0, bgName, OBJPROP_SELECTABLE, false);
-      ObjectSetInteger(0, bgName, OBJPROP_HIDDEN, true);
-   }
-   ObjectSetInteger(0, bgName, OBJPROP_XDISTANCE, panelX);
-   ObjectSetInteger(0, bgName, OBJPROP_YDISTANCE, panelY);
-   ObjectSetInteger(0, bgName, OBJPROP_XSIZE, panelW);
-   ObjectSetInteger(0, bgName, OBJPROP_YSIZE, panelH);
+   string allVals[17];
+   allVals[0]  = valCur;
+   allVals[1]  = valModal;
+   allVals[2]  = valTotal;
+   allVals[3]  = valReal;
+   allVals[4]  = valJenis;
+   allVals[5]  = valJml;
+   allVals[6]  = valLot;
+   allVals[7]  = valGrup;
+   allVals[8]  = valTarget;
+   allVals[9]  = valAtr;
+   allVals[10] = valSpread;
+   allVals[11] = valWait;
+   allVals[12] = valFirst;
+   allVals[13] = valBBZone;
+   allVals[14] = valBB;
+   allVals[15] = valWPR;
+   allVals[16] = valSig;
+
+   int maxValChars = 0;
+   for(int i = 0; i < 17; i++)
+      maxValChars = MathMax(maxValChars, StringLen(allVals[i]));
+
+   // Tata letak panel tabel berkelompok
+   int panelX      = 10;
+   int panelY      = 20;
+   int padX        = 12;
+   int headerH     = 26;
+   int groupHdrH   = 15;
+   int rowH        = 17;
+   int colonOffset = 144;
+   int valueOffset = 158;
+   int panelW      = MathMax(460, padX + valueOffset + maxValChars * 7 + padX + 12);
+   panelW          = MathMax(panelW, 138 + StringLen(titleText) * 8 + padX);
+   int panelH      = headerH + 6 + (5 * groupHdrH) + (17 * rowH) + (4 * 7) + 6;
+
+   color bgMain     = C'20,25,33';
+   color bgHeader   = C'31,42,58';
+   color borderClr  = C'56,139,253';
+   color dividerClr = C'48,58,74';
+   color groupClr   = C'110,175,255';
+
+   bool hdrIsNew = (ObjectFind(0, prefix + "HDR") < 0);
+   SetRect("BG",  panelX, panelY, panelW, panelH, bgMain, borderClr, 1);
+   SetRect("HDR", panelX, panelY, panelW, headerH, bgHeader, borderClr, 1);
+   if(hdrIsNew && ObjectFind(0, prefix + "BtnToggleInfo") >= 0)
+      ObjectDelete(0, prefix + "BtnToggleInfo");
+   EnsureToggleButton();
+   SetLabel("Title", titleText, panelX + 138, panelY + 5, clrGold, 10);
 
    // Warna dinamis
    color totalClr  = (keuntunganTotal >= 0) ? clrLimeGreen : clrTomato;
    color realClr   = (keuntunganReal >= 0)  ? clrLimeGreen : clrTomato;
+   color jenisClr  = (buyCount > 0 && sellCount > 0) ? clrGold
+                   : (buyCount > 0 ? clrAqua : (sellCount > 0 ? clrLightSalmon : clrSilver));
    color grupClr   = (keuntunganGrup >= 0)  ? clrLimeGreen : clrTomato;
    color targetClr = targetAktif ? clrKhaki : clrSilver;
    color atrClr    = !InpGunakanATR ? clrSilver : (atrBlocked ? clrTomato : clrLimeGreen);
    color spreadClr = (!InpGunakanSpreadFilter || InpMaxSpreadPoints <= 0) ? clrSilver : (spreadBlocked ? clrTomato : clrLimeGreen);
    color waitClr   = (g_buyWaitStart > 0 || g_sellWaitStart > 0) ? clrGold : clrSilver;
 
-   int textX  = panelX + 12;
-   int startY = panelY + 10;
-   int stepY  = 18;
+   int tx   = panelX + padX;
+   int ry   = panelY + headerH + 6;
+   int divW = panelW - (padX * 2);
 
-   SetLabel("Title", txtTitle, textX, startY, clrGold, 10);
-   SetLabel("L0",  txtL0,  textX, startY + stepY * 1, clrAqua);
-   SetLabel("L1",  txtL1,  textX, startY + stepY * 2);
-   SetLabel("L2",  txtL2,  textX, startY + stepY * 3, totalClr);
-   SetLabel("L3",  txtL3,  textX, startY + stepY * 4, realClr);
-   SetLabel("L4",  txtL4,  textX, startY + stepY * 5);
-   SetLabel("L5",  txtL5,  textX, startY + stepY * 6);
-   SetLabel("L6",  txtL6,  textX, startY + stepY * 7);
-   SetLabel("L7",  txtL7,  textX, startY + stepY * 8, grupClr);
-   SetLabel("L8",  txtL8,  textX, startY + stepY * 9, targetClr);
-   SetLabel("L9",  txtL9,  textX, startY + stepY * 10, atrClr);
-   SetLabel("L10", txtL10, textX, startY + stepY * 11, spreadClr);
-   SetLabel("L11", txtL11, textX, startY + stepY * 12, waitClr);
+   // Kelompok 1: Akun & Modal
+   SetLabel("G1", "AKUN & MODAL", tx, ry, groupClr, 8); ry += groupHdrH;
+   SetTableRow("R1", "Mata Uang Akun",   valCur,   tx, ry, colonOffset, valueOffset, clrAqua);  ry += rowH;
+   SetTableRow("R2", "Modal",            valModal, tx, ry, colonOffset, valueOffset, clrWhite); ry += rowH;
+   SetTableRow("R3", "Keuntungan Total", valTotal, tx, ry, colonOffset, valueOffset, totalClr); ry += rowH;
+   SetTableRow("R4", "Keuntungan Real",  valReal,  tx, ry, colonOffset, valueOffset, realClr);  ry += rowH;
+
+   DrawGroupDivider("DIV1", tx, ry, divW, dividerClr);
+
+   // Kelompok 2: Transaksi & Posisi
+   SetLabel("G2", "TRANSAKSI", tx, ry, groupClr, 8); ry += groupHdrH;
+   SetTableRow("R5", "Jenis Transaksi",  valJenis, tx, ry, colonOffset, valueOffset, jenisClr);     ry += rowH;
+   SetTableRow("R6", "Jml Transaksi",    valJml,   tx, ry, colonOffset, valueOffset, clrWhite);     ry += rowH;
+   SetTableRow("R7", "Lot Digunakan",    valLot,   tx, ry, colonOffset, valueOffset, clrWhite);     ry += rowH;
+   SetTableRow("R8", "Jarak Trx #1",     valFirst, tx, ry, colonOffset, valueOffset, firstDistClr); ry += rowH;
+
+   DrawGroupDivider("DIV2", tx, ry, divW, dividerClr);
+
+   // Kelompok 3: Profit Grup & Target
+   SetLabel("G3", "PROFIT & TARGET", tx, ry, groupClr, 8); ry += groupHdrH;
+   SetTableRow("R9",  "Keuntungan Grup", valGrup,   tx, ry, colonOffset, valueOffset, grupClr);   ry += rowH;
+   SetTableRow("R10", "Target Profit %", valTarget, tx, ry, colonOffset, valueOffset, targetClr); ry += rowH;
+
+   DrawGroupDivider("DIV3", tx, ry, divW, dividerClr);
+
+   // Kelompok 4: Filter & Waktu Tunggu
+   SetLabel("G4", "FILTER & JEDA", tx, ry, groupClr, 8); ry += groupHdrH;
+   SetTableRow("R11", "Filter ATR",       valAtr,    tx, ry, colonOffset, valueOffset, atrClr);    ry += rowH;
+   SetTableRow("R12", "Filter Spread",    valSpread, tx, ry, colonOffset, valueOffset, spreadClr); ry += rowH;
+   SetTableRow("R13", "Tunggu Order #2+", valWait,   tx, ry, colonOffset, valueOffset, waitClr);   ry += rowH;
+
+   DrawGroupDivider("DIV4", tx, ry, divW, dividerClr);
+
+   // Kelompok 5: Indikator & Sinyal Entry
+   SetLabel("G5", "INDIKATOR & SINYAL", tx, ry, groupClr, 8); ry += groupHdrH;
+   SetTableRow("R14", "Batas Zona BB",                                            valBBZone, tx, ry, colonOffset, valueOffset, clrKhaki); ry += rowH;
+   SetTableRow("R15", StringFormat("BB (%d, %.1f)", InpBBPeriod, InpBBDeviation), valBB,     tx, ry, colonOffset, valueOffset, clrBB);    ry += rowH;
+   SetTableRow("R16", StringFormat("WPR (%d)", InpWPRPeriod),                     valWPR,    tx, ry, colonOffset, valueOffset, clrWPR);   ry += rowH;
+   SetTableRow("R17", "Sinyal Entry",                                             valSig,    tx, ry, colonOffset, valueOffset, clrSig);
 
    ChartRedraw(0);
 }
