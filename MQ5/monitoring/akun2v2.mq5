@@ -314,6 +314,7 @@ void RefreshChartDisplay()
    GetPositionsInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot, lastBuyPrice, lastSellPrice);
 
    UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot,
+                   lastBuyPrice, lastSellPrice,
                    atrBlocked, atrPoints, atrReason, spreadBlocked, currentSpread,
                    upperBB, middleBB, lowerBB, wprVal, bid, ask);
 }
@@ -384,6 +385,7 @@ void ProcessEA()
       else
       {
          UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot,
+                         lastBuyPrice, lastSellPrice,
                          atrBlocked, atrPoints, atrReason, spreadBlocked, currentSpread,
                          upperBB, middleBB, lowerBB, wprVal, bid, ask);
          return;
@@ -450,6 +452,7 @@ void ProcessEA()
 
    // 4. Update Informasi pada Grafik
    UpdateChartInfo(buyCount, sellCount, buyProfit, sellProfit, buyLot, sellLot,
+                   lastBuyPrice, lastSellPrice,
                    atrBlocked, atrPoints, atrReason, spreadBlocked, currentSpread,
                    upperBB, middleBB, lowerBB, wprVal, bid, ask);
 }
@@ -1448,11 +1451,99 @@ void FormatIndicatorInfo(double upperBB, double middleBB, double lowerBB,
 }
 
 //+------------------------------------------------------------------+
+//| Helper format detail transaksi terakhir & harga bergerak per sisi|
+//+------------------------------------------------------------------+
+void FormatSideMoveDetail(string sideTag, int posCount, double lastPrice,
+                          double currentPrice, bool isSell,
+                          string &lastOut, string &moveOut, bool &readyOut)
+{
+   string pxStr  = DoubleToString(lastPrice, _Digits);
+   string curStr = DoubleToString(currentPrice, _Digits);
+   string pfx    = isSell ? "Bid " : "Ask ";
+
+   if(InpMaxLayer > 0 && posCount >= InpMaxLayer)
+   {
+      lastOut  = StringFormat("%s#%d %s (Max Layer)", sideTag, posCount, pxStr);
+      moveOut  = StringFormat("%s%s (Max Layer)", pfx, curStr);
+      readyOut = false;
+      return;
+   }
+
+   double reqPts       = InpJarakTransaksi * MathPow(InpPengaliJarak, posCount - 1);
+   double reqDist      = reqPts * _Point;
+   double triggerPrice = isSell ? (lastPrice + reqDist) : (lastPrice - reqDist);
+   double movedPts     = (_Point > 0.0)
+                         ? ((isSell ? (currentPrice - lastPrice) : (lastPrice - currentPrice)) / _Point)
+                         : 0.0;
+   long   movedRound   = (long)MathRound(movedPts);
+   long   reqRound     = (long)MathRound(reqPts);
+
+   readyOut = (isSell ? (currentPrice >= triggerPrice) : (currentPrice <= triggerPrice));
+
+   lastOut = StringFormat("%s#%d %s (Next: %s)", sideTag, posCount, pxStr, DoubleToString(triggerPrice, _Digits));
+   moveOut = StringFormat("%s%s (%s / %s pt%s)",
+                          pfx, curStr,
+                          FormatPoin((double)movedRound, false),
+                          FormatPoin((double)reqRound, false),
+                          (readyOut ? " | Siap" : ""));
+}
+
+//+------------------------------------------------------------------+
+//| Format informasi transaksi terakhir & harga bergerak di grafik   |
+//+------------------------------------------------------------------+
+void FormatFilterMartingaleInfo(int buyCount, int sellCount,
+                                double lastBuyPrice, double lastSellPrice,
+                                double bid, double ask,
+                                string &valLastTrx, color &clrLastTrx,
+                                string &valMovePrice, color &clrMovePrice)
+{
+   valLastTrx   = "-";
+   clrLastTrx   = clrSilver;
+   valMovePrice = StringFormat("Bid %s | Ask %s",
+                               DoubleToString(bid, _Digits),
+                               DoubleToString(ask, _Digits));
+   clrMovePrice = clrWhite;
+
+   if(buyCount > 0 && sellCount > 0)
+   {
+      string bLast = "", bMove = "", sLast = "", sMove = "";
+      bool bReady = false, sReady = false;
+      FormatSideMoveDetail("B", buyCount,  lastBuyPrice,  ask, false, bLast, bMove, bReady);
+      FormatSideMoveDetail("S", sellCount, lastSellPrice, bid, true,  sLast, sMove, sReady);
+
+      valLastTrx   = StringFormat("B#%d %s | S#%d %s",
+                                  buyCount,  DoubleToString(lastBuyPrice, _Digits),
+                                  sellCount, DoubleToString(lastSellPrice, _Digits));
+      clrLastTrx   = clrGold;
+      clrMovePrice = (bReady || sReady) ? clrLimeGreen : clrWhite;
+      return;
+   }
+
+   if(buyCount > 0 && lastBuyPrice > 0.0)
+   {
+      bool bReady = false;
+      FormatSideMoveDetail("BUY ", buyCount, lastBuyPrice, ask, false, valLastTrx, valMovePrice, bReady);
+      clrLastTrx   = clrAqua;
+      clrMovePrice = bReady ? clrLimeGreen : clrWhite;
+      return;
+   }
+
+   if(sellCount > 0 && lastSellPrice > 0.0)
+   {
+      bool sReady = false;
+      FormatSideMoveDetail("SELL ", sellCount, lastSellPrice, bid, true, valLastTrx, valMovePrice, sReady);
+      clrLastTrx   = clrLightSalmon;
+      clrMovePrice = sReady ? clrLimeGreen : clrWhite;
+   }
+}
+
+//+------------------------------------------------------------------+
 //| Menampilkan informasi di grafik dengan background                |
 //+------------------------------------------------------------------+
 void UpdateChartInfo(int buyCount, int sellCount,
                      double buyProfit, double sellProfit,
                      double buyLot, double sellLot,
+                     double lastBuyPrice, double lastSellPrice,
                      bool atrBlocked, double atrPoints, string atrReason,
                      bool spreadBlocked, long currentSpread,
                      double upperBB, double middleBB, double lowerBB,
@@ -1508,6 +1599,11 @@ void UpdateChartInfo(int buyCount, int sellCount,
    color  firstDistClr  = clrSilver;
    FormatFirstDistanceInfo(jmlTransaksi, firstDistText, firstDistClr);
 
+   string valLastTrx = "-", valMovePrice = "-";
+   color  clrLastTrx = clrSilver, clrMovePrice = clrWhite;
+   FormatFilterMartingaleInfo(buyCount, sellCount, lastBuyPrice, lastSellPrice, bid, ask,
+                              valLastTrx, clrLastTrx, valMovePrice, clrMovePrice);
+
    string valBBZone = "-", valBB = "-", valWPR = "-", valSig = "-";
    color  clrBB = clrSilver, clrWPR = clrSilver, clrSig = clrSilver;
    FormatIndicatorInfo(upperBB, middleBB, lowerBB, wprVal, bid, ask, (!atrBlocked && !spreadBlocked),
@@ -1532,7 +1628,7 @@ void UpdateChartInfo(int buyCount, int sellCount,
 
    string titleText = "INFORMASI ROBOT EA v2  [" + curCode + "]";
 
-   string allVals[17];
+   string allVals[19];
    allVals[0]  = valCur;
    allVals[1]  = valModal;
    allVals[2]  = valTotal;
@@ -1544,15 +1640,17 @@ void UpdateChartInfo(int buyCount, int sellCount,
    allVals[8]  = valTarget;
    allVals[9]  = valAtr;
    allVals[10] = valSpread;
-   allVals[11] = valWait;
-   allVals[12] = valFirst;
-   allVals[13] = valBBZone;
-   allVals[14] = valBB;
-   allVals[15] = valWPR;
-   allVals[16] = valSig;
+   allVals[11] = valLastTrx;
+   allVals[12] = valMovePrice;
+   allVals[13] = valWait;
+   allVals[14] = valFirst;
+   allVals[15] = valBBZone;
+   allVals[16] = valBB;
+   allVals[17] = valWPR;
+   allVals[18] = valSig;
 
    int maxValChars = 0;
-   for(int i = 0; i < 17; i++)
+   for(int i = 0; i < 19; i++)
       maxValChars = MathMax(maxValChars, StringLen(allVals[i]));
 
    // Tata letak panel tabel berkelompok
@@ -1560,13 +1658,13 @@ void UpdateChartInfo(int buyCount, int sellCount,
    int panelY      = 20;
    int padX        = 12;
    int headerH     = 26;
-   int groupHdrH   = 15;
-   int rowH        = 17;
+   int groupHdrH   = 14;
+   int rowH        = 16;
    int colonOffset = 144;
    int valueOffset = 158;
    int panelW      = MathMax(460, padX + valueOffset + maxValChars * 7 + padX + 12);
    panelW          = MathMax(panelW, 138 + StringLen(titleText) * 8 + padX);
-   int panelH      = headerH + 6 + (5 * groupHdrH) + (17 * rowH) + (4 * 7) + 6;
+   int panelH      = headerH + 6 + (5 * groupHdrH) + (19 * rowH) + (4 * 7) + 6;
 
    color bgMain     = C'20,25,33';
    color bgHeader   = C'31,42,58';
@@ -1624,18 +1722,20 @@ void UpdateChartInfo(int buyCount, int sellCount,
 
    // Kelompok 4: Filter & Waktu Tunggu
    SetLabel("G4", "FILTER & JEDA", tx, ry, groupClr, 8); ry += groupHdrH;
-   SetTableRow("R11", "Filter ATR",       valAtr,    tx, ry, colonOffset, valueOffset, atrClr);    ry += rowH;
-   SetTableRow("R12", "Filter Spread",    valSpread, tx, ry, colonOffset, valueOffset, spreadClr); ry += rowH;
-   SetTableRow("R13", "Tunggu Order #2+", valWait,   tx, ry, colonOffset, valueOffset, waitClr);   ry += rowH;
+   SetTableRow("R11", "Filter ATR",       valAtr,       tx, ry, colonOffset, valueOffset, atrClr);       ry += rowH;
+   SetTableRow("R12", "Filter Spread",    valSpread,    tx, ry, colonOffset, valueOffset, spreadClr);    ry += rowH;
+   SetTableRow("R13", "Trx Terakhir",     valLastTrx,   tx, ry, colonOffset, valueOffset, clrLastTrx);   ry += rowH;
+   SetTableRow("R14", "Harga Bergerak",   valMovePrice, tx, ry, colonOffset, valueOffset, clrMovePrice); ry += rowH;
+   SetTableRow("R15", "Tunggu Order #2+", valWait,      tx, ry, colonOffset, valueOffset, waitClr);      ry += rowH;
 
    DrawGroupDivider("DIV4", tx, ry, divW, dividerClr);
 
    // Kelompok 5: Indikator & Sinyal Entry
    SetLabel("G5", "INDIKATOR & SINYAL", tx, ry, groupClr, 8); ry += groupHdrH;
-   SetTableRow("R14", "Batas Zona BB",                                            valBBZone, tx, ry, colonOffset, valueOffset, clrKhaki); ry += rowH;
-   SetTableRow("R15", StringFormat("BB (%d, %.1f)", InpBBPeriod, InpBBDeviation), valBB,     tx, ry, colonOffset, valueOffset, clrBB);    ry += rowH;
-   SetTableRow("R16", StringFormat("WPR (%d)", InpWPRPeriod),                     valWPR,    tx, ry, colonOffset, valueOffset, clrWPR);   ry += rowH;
-   SetTableRow("R17", "Sinyal Entry",                                             valSig,    tx, ry, colonOffset, valueOffset, clrSig);
+   SetTableRow("R16", "Batas Zona BB",                                            valBBZone, tx, ry, colonOffset, valueOffset, clrKhaki); ry += rowH;
+   SetTableRow("R17", StringFormat("BB (%d, %.1f)", InpBBPeriod, InpBBDeviation), valBB,     tx, ry, colonOffset, valueOffset, clrBB);    ry += rowH;
+   SetTableRow("R18", StringFormat("WPR (%d)", InpWPRPeriod),                     valWPR,    tx, ry, colonOffset, valueOffset, clrWPR);   ry += rowH;
+   SetTableRow("R19", "Sinyal Entry",                                             valSig,    tx, ry, colonOffset, valueOffset, clrSig);
 
    ChartRedraw(0);
 }
