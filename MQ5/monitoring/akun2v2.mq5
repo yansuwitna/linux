@@ -48,12 +48,14 @@ input bool   InpGunakanSpreadFilter  = true;   // Aktifkan Filter Spread (true=A
 input int    InpMaxSpreadPoints      = 100;    // Maksimal Spread Diizinkan (Points, 0=Off)
 
 input group "=== 5. Pengaturan Indikator (BB & WPR) ==="
-input int    InpBBPeriod             = 20;     // Bollinger Bands Period
-input double InpBBDeviation          = 2.0;    // Bollinger Bands Deviation
-input double InpBBZonaRasio          = 0.75;   // Rasio Batas Zona BB (0.75 = 75% dari Mid)
-input int    InpWPRPeriod            = 14;     // Williams' %R Period
-input double InpWPRUpper             = -20.0;  // Williams' %R Garis Atas
-input double InpWPRLower             = -80.0;  // Williams' %R Garis Bawah
+input int    InpBBPeriod                  = 20;     // Bollinger Bands Period
+input double InpBBDeviation               = 2.0;    // Bollinger Bands Deviation
+input double InpBBZonaRasio               = 0.75;   // Rasio Batas Zona BB (0.75 = 75% dari Mid)
+input int    InpWPRPeriod                 = 14;     // Williams' %R Period
+input double InpWPRUpper                  = -20.0;  // Williams' %R Garis Atas
+input double InpWPRLower                  = -80.0;  // Williams' %R Garis Bawah
+input bool   InpGunakanCloseIndikator     = true;   // Aktifkan Close Indikator WPR (true=Aktif, false=Nonaktif)
+input bool   InpCloseIndikatorWajibProfit = true;   // Close Indikator Wajib Profit > 0 (true=Ya, false=Bebas)
 
 input group "=== 6. Pengaturan Lainnya ==="
 input ulong               InpMagicNumber  = 123456;             // Magic Number
@@ -392,19 +394,18 @@ void ProcessEA()
       }
    }
 
-   // Ketentuan penutupan per tipe saat profit > 0 & WPR menyentuh batas lawan
-   if(sellCount > 0 && sellProfit > 0.0 && wprVal <= InpWPRLower)
+   // Ketentuan penutupan per tipe berdasarkan indikator WPR (dapat diaktifkan/nonaktifkan)
+   if(InpGunakanCloseIndikator)
    {
-      ExecuteCloseAndReport(true, POSITION_TYPE_SELL, buyCount, sellCount, buyProfit, sellProfit,
-                            buyLot, sellLot, lastBuyPrice, lastSellPrice);
-      g_sellWaitStart = 0;
-   }
+      TryCloseByIndicatorSide(POSITION_TYPE_SELL, wprVal,
+                              buyCount, sellCount, buyProfit, sellProfit,
+                              buyLot, sellLot, lastBuyPrice, lastSellPrice,
+                              g_sellWaitStart);
 
-   if(buyCount > 0 && buyProfit > 0.0 && wprVal >= InpWPRUpper)
-   {
-      ExecuteCloseAndReport(true, POSITION_TYPE_BUY, buyCount, sellCount, buyProfit, sellProfit,
-                            buyLot, sellLot, lastBuyPrice, lastSellPrice);
-      g_buyWaitStart = 0;
+      TryCloseByIndicatorSide(POSITION_TYPE_BUY, wprVal,
+                              buyCount, sellCount, buyProfit, sellProfit,
+                              buyLot, sellLot, lastBuyPrice, lastSellPrice,
+                              g_buyWaitStart);
    }
 
    // 2. Cek Kondisi Entry Awal (hanya jika belum ada posisi dan filter ATR & Spread aman)
@@ -971,6 +972,48 @@ void ExecuteCloseAndReport(bool filterByType, ENUM_POSITION_TYPE posType,
 }
 
 //+------------------------------------------------------------------+
+//| Menutup posisi satu sisi berdasarkan sinyal indikator WPR         |
+//+------------------------------------------------------------------+
+void TryCloseByIndicatorSide(ENUM_POSITION_TYPE posType,
+                             double wprVal,
+                             int &buyCount, int &sellCount,
+                             double &buyProfit, double &sellProfit,
+                             double &buyLot, double &sellLot,
+                             double &lastBuyPrice, double &lastSellPrice,
+                             datetime &waitStart)
+{
+   int    sideCount  = (posType == POSITION_TYPE_SELL) ? sellCount  : buyCount;
+   double sideProfit = (posType == POSITION_TYPE_SELL) ? sellProfit : buyProfit;
+   if(sideCount <= 0)
+      return;
+
+   if(InpCloseIndikatorWajibProfit && sideProfit <= 0.0)
+      return;
+
+   bool wprTriggered = (posType == POSITION_TYPE_SELL)
+                       ? (wprVal <= InpWPRLower)
+                       : (wprVal >= InpWPRUpper);
+   if(!wprTriggered)
+      return;
+
+   int prevSideCount = sideCount;
+   ExecuteCloseAndReport(true, posType, buyCount, sellCount, buyProfit, sellProfit,
+                         buyLot, sellLot, lastBuyPrice, lastSellPrice);
+
+   int newSideCount = (posType == POSITION_TYPE_SELL) ? sellCount : buyCount;
+   if(newSideCount < prevSideCount)
+   {
+      string sideName = (posType == POSITION_TYPE_SELL) ? "SELL" : "BUY";
+      string condOp   = (posType == POSITION_TYPE_SELL) ? "<=" : ">=";
+      double limitVal = (posType == POSITION_TYPE_SELL) ? InpWPRLower : InpWPRUpper;
+      Print("Close Indikator ", sideName, " dieksekusi: WPR (", DoubleToString(wprVal, 2),
+            ") ", condOp, " ", DoubleToString(limitVal, 2),
+            " | Profit ", sideName, ": ", FormatAngka(sideProfit));
+      waitStart = 0;
+   }
+}
+
+//+------------------------------------------------------------------+
 //| Menutup semua posisi berdasarkan tipe (BUY / SELL)               |
 //+------------------------------------------------------------------+
 void CloseAllByType(ENUM_POSITION_TYPE posType)
@@ -1451,6 +1494,39 @@ void FormatIndicatorInfo(double upperBB, double middleBB, double lowerBB,
 }
 
 //+------------------------------------------------------------------+
+//| Format status penutupan posisi berdasarkan indikator WPR         |
+//+------------------------------------------------------------------+
+void FormatCloseIndicatorStatus(int buyCount, int sellCount,
+                                double buyProfit, double sellProfit,
+                                double wprVal,
+                                string &valOut, color &clrOut)
+{
+   if(!InpGunakanCloseIndikator)
+   {
+      valOut = "Nonaktif";
+      clrOut = clrSilver;
+      return;
+   }
+
+   string profitMode = InpCloseIndikatorWajibProfit ? "Profit>0" : "Bebas P/L";
+   bool   waitSell   = (InpCloseIndikatorWajibProfit && sellCount > 0 && sellProfit <= 0.0 && wprVal <= InpWPRLower);
+   bool   waitBuy    = (InpCloseIndikatorWajibProfit && buyCount  > 0 && buyProfit  <= 0.0 && wprVal >= InpWPRUpper);
+
+   if(waitSell || waitBuy)
+   {
+      string waitSide = (waitSell && waitBuy) ? "BUY & SELL" : (waitSell ? "SELL" : "BUY");
+      valOut = StringFormat("Aktif (%s | Tunggu %s > 0)", profitMode, waitSide);
+      clrOut = clrGold;
+      return;
+   }
+
+   string upperStr = DoubleToString(InpWPRUpper, (MathAbs(InpWPRUpper - MathRound(InpWPRUpper)) < 0.05) ? 0 : 1);
+   string lowerStr = DoubleToString(InpWPRLower, (MathAbs(InpWPRLower - MathRound(InpWPRLower)) < 0.05) ? 0 : 1);
+   valOut = StringFormat("Aktif (%s | B>=%s S<=%s)", profitMode, upperStr, lowerStr);
+   clrOut = clrLimeGreen;
+}
+
+//+------------------------------------------------------------------+
 //| Helper format detail transaksi terakhir & harga bergerak per sisi|
 //+------------------------------------------------------------------+
 void FormatSideMoveDetail(string sideTag, int posCount, double lastPrice,
@@ -1604,10 +1680,11 @@ void UpdateChartInfo(int buyCount, int sellCount,
    FormatFilterMartingaleInfo(buyCount, sellCount, lastBuyPrice, lastSellPrice, bid, ask,
                               valLastTrx, clrLastTrx, valMovePrice, clrMovePrice);
 
-   string valBBZone = "-", valBB = "-", valWPR = "-", valSig = "-";
-   color  clrBB = clrSilver, clrWPR = clrSilver, clrSig = clrSilver;
+   string valBBZone = "-", valBB = "-", valWPR = "-", valSig = "-", valCloseInd = "-";
+   color  clrBB = clrSilver, clrWPR = clrSilver, clrSig = clrSilver, clrCloseInd = clrSilver;
    FormatIndicatorInfo(upperBB, middleBB, lowerBB, wprVal, bid, ask, (!atrBlocked && !spreadBlocked),
                        valBBZone, valBB, clrBB, valWPR, clrWPR, valSig, clrSig);
+   FormatCloseIndicatorStatus(buyCount, sellCount, buyProfit, sellProfit, wprVal, valCloseInd, clrCloseInd);
 
    string curCode  = GetKodeMataUang();
    string curMode  = (InpMataUang == MATA_UANG_OTOMATIS) ? " (Otomatis)" : " (Manual)";
@@ -1628,7 +1705,7 @@ void UpdateChartInfo(int buyCount, int sellCount,
 
    string titleText = "INFORMASI ROBOT EA v2  [" + curCode + "]";
 
-   string allVals[19];
+   string allVals[20];
    allVals[0]  = valCur;
    allVals[1]  = valModal;
    allVals[2]  = valTotal;
@@ -1648,9 +1725,10 @@ void UpdateChartInfo(int buyCount, int sellCount,
    allVals[16] = valBB;
    allVals[17] = valWPR;
    allVals[18] = valSig;
+   allVals[19] = valCloseInd;
 
    int maxValChars = 0;
-   for(int i = 0; i < 19; i++)
+   for(int i = 0; i < 20; i++)
       maxValChars = MathMax(maxValChars, StringLen(allVals[i]));
 
    // Tata letak panel tabel berkelompok
@@ -1664,7 +1742,7 @@ void UpdateChartInfo(int buyCount, int sellCount,
    int valueOffset = 158;
    int panelW      = MathMax(460, padX + valueOffset + maxValChars * 7 + padX + 12);
    panelW          = MathMax(panelW, 138 + StringLen(titleText) * 8 + padX);
-   int panelH      = headerH + 6 + (5 * groupHdrH) + (19 * rowH) + (4 * 7) + 6;
+   int panelH      = headerH + 6 + (5 * groupHdrH) + (20 * rowH) + (4 * 7) + 6;
 
    color bgMain     = C'20,25,33';
    color bgHeader   = C'31,42,58';
@@ -1735,7 +1813,8 @@ void UpdateChartInfo(int buyCount, int sellCount,
    SetTableRow("R16", "Batas Zona BB",                                            valBBZone, tx, ry, colonOffset, valueOffset, clrKhaki); ry += rowH;
    SetTableRow("R17", StringFormat("BB (%d, %.1f)", InpBBPeriod, InpBBDeviation), valBB,     tx, ry, colonOffset, valueOffset, clrBB);    ry += rowH;
    SetTableRow("R18", StringFormat("WPR (%d)", InpWPRPeriod),                     valWPR,    tx, ry, colonOffset, valueOffset, clrWPR);   ry += rowH;
-   SetTableRow("R19", "Sinyal Entry",                                             valSig,    tx, ry, colonOffset, valueOffset, clrSig);
+   SetTableRow("R19", "Sinyal Entry",                                             valSig,      tx, ry, colonOffset, valueOffset, clrSig);   ry += rowH;
+   SetTableRow("R20", "Close Indikator",                                          valCloseInd, tx, ry, colonOffset, valueOffset, clrCloseInd);
 
    ChartRedraw(0);
 }
